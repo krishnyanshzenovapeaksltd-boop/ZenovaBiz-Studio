@@ -4,7 +4,7 @@ import {
   LayoutDashboard, FileText, Users, Settings, Plus, Trash2,
   Printer, Sparkles, CheckCircle2, Cloud, HardDrive,
   RefreshCw, Package, Layers, FileCheck2, ShieldAlert,
-  ArrowRight, ChevronRight, Upload
+  ArrowRight, ChevronRight, Upload, Lock, LogOut, Building2, Key, Copy
 } from 'lucide-react';
 
 const CURRENCIES = {
@@ -14,19 +14,30 @@ const CURRENCIES = {
   EUR: { symbol: '€', label: 'EUR (€)' },
 };
 
+const PLAN_LIMITS = {
+  'Free Trial': { maxInvoices: 5, maxPlans: 1, erpEnabled: false, ermEnabled: false, apiEnabled: false, label: 'Free Trial (5 Invoices, 1 AI Plan)' },
+  Starter: { maxInvoices: 50, maxPlans: 0, erpEnabled: false, ermEnabled: false, apiEnabled: false, label: 'Starter (₦5,000/mo)' },
+  Growth: { maxInvoices: Infinity, maxPlans: 5, erpEnabled: true, ermEnabled: false, apiEnabled: false, label: 'Growth (₦12,500/mo)' },
+  Enterprise: { maxInvoices: Infinity, maxPlans: Infinity, erpEnabled: true, ermEnabled: true, apiEnabled: true, label: 'Enterprise (₦25,000/mo)' },
+  'Enterprise (Parent)': { maxInvoices: Infinity, maxPlans: Infinity, erpEnabled: true, ermEnabled: true, apiEnabled: true, label: 'Enterprise Parent HQ' },
+};
+
 const formatMoney = (amount, currency = 'NGN') => {
   const sym = CURRENCIES[currency]?.symbol || '₦';
   const num = Number(amount) || 0;
   return `${sym}${num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 };
 
+const SUPER_ADMIN_EMAIL = 'info@krishnyanshzenovapeaks.com';
+
 const DEFAULT_PRIMARY_TENANT = {
   id: 'tenant-zenova-hq',
+  ownerEmail: SUPER_ADMIN_EMAIL,
   legalName: 'KRISHNYANSH ZENOVA PEAKS LTD',
   tradingName: 'ZENOVA PEAK TECH HUB',
   rcNumber: 'RC-9810296',
   tin: '',
-  email: 'info@krishnyanshzenovapeaks.com',
+  email: SUPER_ADMIN_EMAIL,
   phone: '',
   address: 'Lagos, Nigeria',
   bankName: '',
@@ -51,6 +62,7 @@ const emptyTenantScopedData = () => ({
   expenses: [],
   risks: [],
   compliance: [],
+  apiKeys: [],
 });
 
 export default function App() {
@@ -75,13 +87,29 @@ export default function App() {
     return null;
   }, [sbConfig]);
 
+  const [authUser, setAuthUser] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem('zbs_auth_session')) || null;
+    } catch {
+      return null;
+    }
+  });
+  const [authMode, setAuthMode] = useState('login');
+  const [authLoading, setAuthLoading] = useState(false);
+  const [authForm, setAuthForm] = useState({
+    email: '',
+    password: '',
+    companyName: '',
+    rcNumber: '',
+  });
+
   const [tenants, setTenants] = useState(() => {
     try {
       const saved = JSON.parse(localStorage.getItem('zbs_prod_tenants'));
       if (saved?.length) {
         return saved.map((t) =>
           t.id === DEFAULT_PRIMARY_TENANT.id
-            ? { ...t, logoUrl: t.logoUrl || '/logo.png', stampUrl: t.stampUrl || '/stamp.png' }
+            ? { ...t, ownerEmail: t.ownerEmail || SUPER_ADMIN_EMAIL, logoUrl: t.logoUrl || '/logo.png', stampUrl: t.stampUrl || '/stamp.png' }
             : t
         );
       }
@@ -90,6 +118,7 @@ export default function App() {
       return [DEFAULT_PRIMARY_TENANT];
     }
   });
+
   const [activeTenantId, setActiveTenantId] = useState(() => localStorage.getItem('zbs_prod_active_tenant') || DEFAULT_PRIMARY_TENANT.id);
   const [showNewTenantModal, setShowNewTenantModal] = useState(false);
   const [newTenantForm, setNewTenantForm] = useState({
@@ -104,19 +133,35 @@ export default function App() {
     }
   });
 
-  const activeTenant = useMemo(
-    () => tenants.find((t) => t.id === activeTenantId) || tenants[0],
-    [tenants, activeTenantId]
+  const isSuperAdmin = authUser?.email?.toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase();
+
+  const visibleTenants = useMemo(() => {
+    if (!authUser) return [];
+    if (isSuperAdmin) return tenants;
+    const matched = tenants.filter(
+      (t) => t.ownerEmail?.toLowerCase() === authUser.email?.toLowerCase() || t.email?.toLowerCase() === authUser.email?.toLowerCase()
+    );
+    return matched.length ? matched : tenants;
+  }, [tenants, authUser, isSuperAdmin]);
+
+  const activeTenant = useMemo(() => {
+    if (!visibleTenants.length) return tenants[0];
+    return visibleTenants.find((t) => t.id === activeTenantId) || visibleTenants[0];
+  }, [visibleTenants, tenants, activeTenantId]);
+
+  const activeLimits = useMemo(
+    () => PLAN_LIMITS[activeTenant.planTier] || PLAN_LIMITS.Enterprise,
+    [activeTenant.planTier]
   );
 
   const tenantData = useMemo(
-    () => store[activeTenant.id] || emptyTenantScopedData(),
+    () => ({ ...emptyTenantScopedData(), ...(store[activeTenant.id] || {}) }),
     [store, activeTenant.id]
   );
 
   const updateTenantData = (updater) => {
     setStore((prev) => {
-      const current = prev[activeTenant.id] || emptyTenantScopedData();
+      const current = { ...emptyTenantScopedData(), ...(prev[activeTenant.id] || {}) };
       const updated = typeof updater === 'function' ? updater(current) : { ...current, ...updater };
       return { ...prev, [activeTenant.id]: updated };
     });
@@ -127,6 +172,17 @@ export default function App() {
     localStorage.setItem('zbs_prod_active_tenant', activeTenantId);
     localStorage.setItem('zbs_prod_store', JSON.stringify(store));
   }, [tenants, activeTenantId, store]);
+
+  useEffect(() => {
+    if (!supabase) return;
+    supabase.auth.getSession().then(({ data }) => {
+      if (data?.session?.user) {
+        const sessionUser = { id: data.session.user.id, email: data.session.user.email };
+        setAuthUser(sessionUser);
+        localStorage.setItem('zbs_auth_session', JSON.stringify(sessionUser));
+      }
+    });
+  }, [supabase]);
 
   const syncFromSupabase = async () => {
     if (!supabase) return;
@@ -162,14 +218,132 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (supabase) syncFromSupabase();
-  }, [supabase, activeTenantId]);
+    if (supabase && authUser) syncFromSupabase();
+  }, [supabase, activeTenantId, authUser]);
 
   const [activeTab, setActiveTab] = useState('dashboard');
   const [toast, setToast] = useState(null);
   const showToast = (msg, type = 'success') => {
     setToast({ msg, type });
     setTimeout(() => setToast(null), 3500);
+  };
+
+  const handleSaaSAuth = async (e) => {
+    e.preventDefault();
+    const cleanEmail = authForm.email.trim().toLowerCase();
+    if (!cleanEmail || !authForm.password) return;
+    setAuthLoading(true);
+    try {
+      if (supabase) {
+        if (authMode === 'signup') {
+          const { data, error } = await supabase.auth.signUp({
+            email: cleanEmail,
+            password: authForm.password,
+          });
+          if (error) {
+            showToast(error.message, 'error');
+            setAuthLoading(false);
+            return;
+          }
+          if (data?.user) {
+            const newTid = `tenant-${Date.now()}`;
+            const companyLegal = (authForm.companyName || cleanEmail.split('@')[0]).toUpperCase();
+            const createdTenant = {
+              id: newTid,
+              ownerEmail: cleanEmail,
+              legalName: companyLegal,
+              tradingName: authForm.companyName || companyLegal,
+              rcNumber: authForm.rcNumber || '',
+              tin: '',
+              email: cleanEmail,
+              phone: '',
+              address: 'Nigeria',
+              bankName: '',
+              accountName: companyLegal,
+              accountNumber: '',
+              defaultCurrency: 'NGN',
+              vatRate: 7.5,
+              watermarkText: companyLegal,
+              watermarkEnabled: true,
+              logoUrl: '',
+              stampUrl: '',
+              planTier: 'Free Trial',
+              subscriptionStatus: 'Active',
+            };
+            setTenants((prev) => [...prev, createdTenant]);
+            setStore((prev) => ({ ...prev, [newTid]: emptyTenantScopedData() }));
+            setActiveTenantId(newTid);
+            const sessionUser = { id: data.user.id, email: cleanEmail };
+            setAuthUser(sessionUser);
+            localStorage.setItem('zbs_auth_session', JSON.stringify(sessionUser));
+            showToast(`Free Trial Workspace created for ${companyLegal}`);
+          }
+        } else {
+          const { data, error } = await supabase.auth.signInWithPassword({
+            email: cleanEmail,
+            password: authForm.password,
+          });
+          if (error) {
+            showToast(error.message, 'error');
+            setAuthLoading(false);
+            return;
+          }
+          if (data?.user) {
+            const existing = tenants.find(
+              (t) => t.ownerEmail?.toLowerCase() === cleanEmail || t.email?.toLowerCase() === cleanEmail
+            );
+            if (existing) {
+              setActiveTenantId(existing.id);
+            } else if (cleanEmail !== SUPER_ADMIN_EMAIL.toLowerCase()) {
+              const newTid = `tenant-${Date.now()}`;
+              const companyLegal = cleanEmail.split('@')[0].toUpperCase();
+              const createdTenant = {
+                id: newTid,
+                ownerEmail: cleanEmail,
+                legalName: companyLegal,
+                tradingName: companyLegal,
+                rcNumber: '',
+                tin: '',
+                email: cleanEmail,
+                phone: '',
+                address: 'Nigeria',
+                bankName: '',
+                accountName: companyLegal,
+                accountNumber: '',
+                defaultCurrency: 'NGN',
+                vatRate: 7.5,
+                watermarkText: companyLegal,
+                watermarkEnabled: true,
+                logoUrl: '',
+                stampUrl: '',
+                planTier: 'Free Trial',
+                subscriptionStatus: 'Active',
+              };
+              setTenants((prev) => [...prev, createdTenant]);
+              setStore((prev) => ({ ...prev, [newTid]: emptyTenantScopedData() }));
+              setActiveTenantId(newTid);
+            }
+            const sessionUser = { id: data.user.id, email: cleanEmail };
+            setAuthUser(sessionUser);
+            localStorage.setItem('zbs_auth_session', JSON.stringify(sessionUser));
+            showToast('Signed in to ZenovaBiz Studio');
+          }
+        }
+      } else {
+        const sessionUser = { id: `local-${Date.now()}`, email: cleanEmail };
+        setAuthUser(sessionUser);
+        localStorage.setItem('zbs_auth_session', JSON.stringify(sessionUser));
+      }
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    if (supabase) await supabase.auth.signOut();
+    setAuthUser(null);
+    localStorage.removeItem('zbs_auth_session');
+    setActiveTab('dashboard');
   };
 
   const handleBrandImageUpload = (field, file) => {
@@ -184,7 +358,7 @@ export default function App() {
       setTenants((ts) =>
         ts.map((t) => (t.id === activeTenant.id ? { ...t, [field]: dataUrl } : t))
       );
-      showToast(field === 'logoUrl' ? 'Company logo updated' : 'Official stamp updated');
+      showToast(field === 'logoUrl' ? 'Company logo & background watermark updated' : 'Official stamp updated');
     };
     reader.readAsDataURL(file);
   };
@@ -222,16 +396,27 @@ export default function App() {
     items: [{ id: 'ii-1', catalogId: '', description: '', qty: 1, rate: 0 }],
     discount: 0,
     vatRate: activeTenant.vatRate,
-    paymentGateway: 'Paystack',
+    paymentGateway: 'Direct Bank Transfer',
     paymentLink: '',
+    bankName: activeTenant.bankName || '',
+    accountName: activeTenant.accountName || activeTenant.legalName,
+    accountNumber: activeTenant.accountNumber || '',
     notes: 'Payment due within 7 days. Please quote the invoice number on bank transfers.',
     status: 'Pending',
   });
 
   useEffect(() => {
     setQuoteForm((p) => ({ ...p, quoteNumber: nextQuoteNum, currency: activeTenant.defaultCurrency, vatRate: activeTenant.vatRate }));
-    setInvForm((p) => ({ ...p, invoiceNumber: nextInvNum, currency: activeTenant.defaultCurrency, vatRate: activeTenant.vatRate }));
-  }, [activeTenantId, tenantData.quotes.length, tenantData.invoices.length]);
+    setInvForm((p) => ({
+      ...p,
+      invoiceNumber: nextInvNum,
+      currency: activeTenant.defaultCurrency,
+      vatRate: activeTenant.vatRate,
+      bankName: p.bankName || activeTenant.bankName || '',
+      accountName: p.accountName || activeTenant.accountName || activeTenant.legalName,
+      accountNumber: p.accountNumber || activeTenant.accountNumber || '',
+    }));
+  }, [activeTenantId, tenantData.quotes.length, tenantData.invoices.length, activeTenant.bankName, activeTenant.accountName, activeTenant.accountNumber]);
 
   const [planIntake, setPlanIntake] = useState({
     clientId: '',
@@ -261,6 +446,7 @@ export default function App() {
   const [newClient, setNewClient] = useState({
     name: '', company: '', rcOrTin: '', email: '', phone: '', address: '',
   });
+  const [newApiKeyLabel, setNewApiKeyLabel] = useState('');
 
   const calcTotals = (items, discount, vatRate) => {
     const subtotal = items.reduce((s, i) => s + (Number(i.qty) || 0) * (Number(i.rate) || 0), 0);
@@ -283,16 +469,38 @@ export default function App() {
     return { paidRev, pendingRev, openQuotesVal, totalExpenses, netProfit, highRisks, lowStock };
   }, [tenantData]);
 
+  // Reusable Logo Watermark Component for A4 Quotes, Invoices & Business Plans
+  const DocumentWatermark = () => {
+    if (!activeTenant.watermarkEnabled) return null;
+    if (activeTenant.logoUrl) {
+      return (
+        <div className="pointer-events-none select-none absolute inset-0 flex items-center justify-center z-0">
+          <img
+            src={activeTenant.logoUrl}
+            alt="Watermark"
+            className="w-72 h-72 object-contain opacity-[0.07]"
+          />
+        </div>
+      );
+    }
+    return (
+      <div className="pointer-events-none select-none absolute inset-0 flex items-center justify-center opacity-[0.05] -rotate-30 text-3xl font-black tracking-widest text-slate-900 text-center z-0">
+        {activeTenant.watermarkText || activeTenant.legalName}
+      </div>
+    );
+  };
+
   const handleCreateTenant = (e) => {
     e.preventDefault();
     if (!newTenantForm.legalName) return;
     const created = {
       id: `tenant-${Date.now()}`,
+      ownerEmail: newTenantForm.email.trim().toLowerCase(),
       legalName: newTenantForm.legalName.toUpperCase(),
       tradingName: newTenantForm.tradingName || newTenantForm.legalName,
       rcNumber: newTenantForm.rcNumber,
       tin: '',
-      email: newTenantForm.email,
+      email: newTenantForm.email.trim().toLowerCase(),
       phone: '',
       address: newTenantForm.address,
       bankName: '',
@@ -312,7 +520,7 @@ export default function App() {
     setActiveTenantId(created.id);
     setShowNewTenantModal(false);
     setNewTenantForm({ legalName: '', tradingName: '', rcNumber: '', email: '', address: '', defaultCurrency: 'NGN', planTier: 'Growth' });
-    showToast(`SaaS Workspace "${created.legalName}" provisioned`);
+    showToast(`SaaS Workspace "${created.legalName}" provisioned (${created.planTier})`);
   };
 
   const handleGenerateAiQuoteScope = async () => {
@@ -325,16 +533,17 @@ export default function App() {
     try {
       if (supabase) {
         const { data, error } = await supabase.functions.invoke('generate-ai-document', {
-          body: { mode: 'quote_scope', payload: { clientCompany: quoteForm.clientCompany || 'Client', servicesSummary } },
+          body: { mode: 'quote_scope', payload: { clientCompany: quoteForm.clientCompany || quoteForm.clientName || 'Client', servicesSummary } },
         });
         if (!error && data?.result) {
           setQuoteForm((p) => ({ ...p, scopeSummary: data.result }));
-          showToast('AI Scope of Work generated via Supabase Edge Function');
+          showToast('AI Scope of Work generated');
           setAiQuoteLoading(false);
           return;
         }
       }
-      const generated = `1. Project Objective & Deliverables: ${activeTenant.legalName} will execute and deliver ${servicesSummary} tailored for ${quoteForm.clientCompany || 'the Client'}.\n2. Implementation & Quality Assurance: All deliverables undergo structured staging, brand alignment review, and administrative handover.\n3. Commercial Validity: This proposal remains valid until ${quoteForm.validUntil} and converts directly into an official tax invoice upon acceptance.`;
+      const clientLabel = quoteForm.clientCompany || quoteForm.clientName || 'the Client';
+      const generated = `1. Project Objective & Deliverables: ${activeTenant.legalName} will execute and deliver ${servicesSummary} tailored for ${clientLabel}.\n2. Implementation & Quality Assurance: All deliverables undergo structured staging, brand alignment review, and administrative handover.\n3. Commercial Validity: This proposal remains valid until ${quoteForm.validUntil} and converts directly into an official tax invoice upon acceptance.`;
       setQuoteForm((p) => ({ ...p, scopeSummary: generated }));
       showToast('Scope of Work generated');
     } finally {
@@ -343,14 +552,14 @@ export default function App() {
   };
 
   const handleSaveQuote = async () => {
-    if (!quoteForm.clientCompany) {
-      showToast('Enter Client Company Name before saving quote.', 'error');
+    if (!quoteForm.clientCompany && !quoteForm.clientName) {
+      showToast('Enter Client Name or Client Company before saving quote.', 'error');
       return;
     }
     const record = {
       id: `qt-${Date.now()}`,
       quoteNumber: quoteForm.quoteNumber,
-      clientCompany: quoteForm.clientCompany,
+      clientCompany: quoteForm.clientCompany || quoteForm.clientName,
       clientName: quoteForm.clientName,
       clientEmail: quoteForm.clientEmail,
       clientAddress: quoteForm.clientAddress,
@@ -399,8 +608,11 @@ export default function App() {
       items: quote.items.map((i, idx) => ({ ...i, id: `conv-${idx}-${Date.now()}` })),
       discount: quote.discount,
       vatRate: quote.vatRate,
-      paymentGateway: 'Paystack',
+      paymentGateway: 'Direct Bank Transfer',
       paymentLink: '',
+      bankName: activeTenant.bankName || '',
+      accountName: activeTenant.accountName || activeTenant.legalName,
+      accountNumber: activeTenant.accountNumber || '',
       notes: `Converted from Approved Quote ${quote.quoteNumber}.`,
       status: 'Pending',
     });
@@ -413,15 +625,34 @@ export default function App() {
   };
 
   const handleSaveInvoice = async () => {
-    if (!invForm.clientCompany) {
-      showToast('Enter Client Company Name before saving invoice.', 'error');
+    if (tenantData.invoices.length >= activeLimits.maxInvoices) {
+      showToast(`Plan limit reached (${activeLimits.maxInvoices} invoices on ${activeTenant.planTier}). Upgrade to Growth or Enterprise for unlimited invoices.`, 'error');
       return;
     }
+    if (!invForm.clientCompany && !invForm.clientName) {
+      showToast('Enter Client Name or Client Company before saving invoice.', 'error');
+      return;
+    }
+    if (invForm.bankName || invForm.accountNumber) {
+      setTenants((ts) =>
+        ts.map((t) =>
+          t.id === activeTenant.id
+            ? {
+                ...t,
+                bankName: invForm.bankName || t.bankName,
+                accountName: invForm.accountName || t.accountName,
+                accountNumber: invForm.accountNumber || t.accountNumber,
+              }
+            : t
+        )
+      );
+    }
+
     const record = {
       id: `inv-${Date.now()}`,
       invoiceNumber: invForm.invoiceNumber,
       quoteId: invForm.quoteId,
-      clientCompany: invForm.clientCompany,
+      clientCompany: invForm.clientCompany || invForm.clientName,
       clientName: invForm.clientName,
       clientEmail: invForm.clientEmail,
       clientAddress: invForm.clientAddress,
@@ -434,6 +665,9 @@ export default function App() {
       totalAmount: invTotals.total,
       paymentGateway: invForm.paymentGateway,
       paymentLink: invForm.paymentLink,
+      bankName: invForm.bankName,
+      accountName: invForm.accountName,
+      accountNumber: invForm.accountNumber,
       notes: invForm.notes,
       status: invForm.status,
     };
@@ -470,10 +704,14 @@ export default function App() {
         notes: record.notes,
       });
     }
-    showToast(`Invoice ${record.invoiceNumber} issued & ERP inventory synced`);
+    showToast(`Invoice ${record.invoiceNumber} issued & saved`);
   };
 
   const handleGenerateBusinessPlan = async () => {
+    if (tenantData.plans.length >= activeLimits.maxPlans) {
+      showToast(`Plan limit reached (${activeLimits.maxPlans} AI Business Plans on ${activeTenant.planTier}). Upgrade to Enterprise for unlimited AI plans.`, 'error');
+      return;
+    }
     if (!planIntake.businessName || !planIntake.industry) {
       showToast('Enter Client Business Name and Industry.', 'error');
       return;
@@ -532,6 +770,114 @@ export default function App() {
     }
   };
 
+  if (!authUser) {
+    return (
+      <div className="min-h-screen bg-slate-950 flex items-center justify-center p-4 font-sans">
+        {toast && (
+          <div className={`fixed bottom-5 right-5 z-50 px-4 py-3 rounded-xl shadow-lg text-sm font-medium flex items-center gap-2 text-white ${toast.type === 'error' ? 'bg-rose-600' : 'bg-slate-800'}`}>
+            <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+            <span>{toast.msg}</span>
+          </div>
+        )}
+
+        <div className="max-w-md w-full bg-white rounded-2xl shadow-2xl overflow-hidden">
+          <div className="bg-slate-900 p-6 text-white border-b border-slate-800">
+            <div className="flex items-center gap-3">
+              <img src="/logo.png" alt="ZenovaBiz Studio" className="w-11 h-11 rounded-xl bg-white p-1 object-contain" onError={(e) => { e.currentTarget.style.display = 'none'; }} />
+              <div>
+                <h1 className="text-lg font-black tracking-tight">ZenovaBiz Studio</h1>
+                <p className="text-xs text-indigo-400 font-medium">Enterprise SaaS • Invoices • AI Plans • ERP • ERM</p>
+              </div>
+            </div>
+          </div>
+
+          <div className="p-6 space-y-4">
+            <div className="grid grid-cols-2 bg-slate-100 p-1 rounded-xl text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => setAuthMode('login')}
+                className={`py-2 rounded-lg transition ${authMode === 'login' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`}
+              >
+                Workspace Sign In
+              </button>
+              <button
+                type="button"
+                onClick={() => setAuthMode('signup')}
+                className={`py-2 rounded-lg transition ${authMode === 'signup' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`}
+              >
+                New Company Signup
+              </button>
+            </div>
+
+            <form onSubmit={handleSaaSAuth} className="space-y-3 text-xs">
+              {authMode === 'signup' && (
+                <>
+                  <div>
+                    <label className="font-semibold text-slate-700 block mb-1">Company / Business Name *</label>
+                    <input
+                      required
+                      placeholder="e.g. Acme Global Ventures Ltd"
+                      value={authForm.companyName}
+                      onChange={(e) => setAuthForm({ ...authForm, companyName: e.target.value })}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2.5"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-semibold text-slate-700 block mb-1">RC / Registration Number (Optional)</label>
+                    <input
+                      placeholder="e.g. RC-1234567"
+                      value={authForm.rcNumber}
+                      onChange={(e) => setAuthForm({ ...authForm, rcNumber: e.target.value })}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2.5"
+                    />
+                  </div>
+                </>
+              )}
+
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">Work Email *</label>
+                <input
+                  required
+                  type="email"
+                  placeholder="you@company.com"
+                  value={authForm.email}
+                  onChange={(e) => setAuthForm({ ...authForm, email: e.target.value })}
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2.5"
+                />
+              </div>
+
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">Password *</label>
+                <input
+                  required
+                  type="password"
+                  minLength={6}
+                  placeholder="Minimum 6 characters"
+                  value={authForm.password}
+                  onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })}
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2.5"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={authLoading}
+                className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-semibold flex items-center justify-center gap-2 mt-2"
+              >
+                <Lock className="w-3.5 h-3.5" />
+                {authLoading ? 'Authenticating...' : authMode === 'login' ? 'Sign In to Workspace' : 'Start 14-Day Free Trial'}
+              </button>
+            </form>
+
+            <div className="text-[11px] text-slate-500 text-center pt-2 border-t border-slate-100">
+              Powered by <span className="font-semibold text-slate-700">KRISHNYANSH ZENOVA PEAKS LTD</span> • Isolated Multi-Tenant Cloud
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex font-sans">
       <style>{`
@@ -559,27 +905,36 @@ export default function App() {
             )}
             <div>
               <div className="font-bold text-white text-sm tracking-tight">ZenovaBiz Studio</div>
-              <div className="text-[11px] text-indigo-400 font-medium">Multi-Tenant SaaS • ERP • ERM</div>
+              <div className="text-[11px] text-indigo-400 font-medium">{isSuperAdmin ? 'Super Admin Portal' : activeTenant.planTier}</div>
             </div>
           </div>
 
           <div className="mt-4">
-            <label className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold block mb-1">Active Company Tenant</label>
-            <select
-              value={activeTenant.id}
-              onChange={(e) => setActiveTenantId(e.target.value)}
-              className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white font-medium focus:outline-none focus:border-indigo-500"
-            >
-              {tenants.map((t) => (
-                <option key={t.id} value={t.id}>{t.legalName} ({t.planTier})</option>
-              ))}
-            </select>
-            <button
-              onClick={() => setShowNewTenantModal(true)}
-              className="mt-2 w-full py-1.5 px-2.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/30 text-indigo-300 text-xs font-medium flex items-center justify-center gap-1.5"
-            >
-              <Plus className="w-3.5 h-3.5" /> Provision Reseller Tenant
-            </button>
+            <label className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold block mb-1">Active Company Workspace</label>
+            {isSuperAdmin ? (
+              <>
+                <select
+                  value={activeTenant.id}
+                  onChange={(e) => setActiveTenantId(e.target.value)}
+                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white font-medium focus:outline-none focus:border-indigo-500"
+                >
+                  {visibleTenants.map((t) => (
+                    <option key={t.id} value={t.id}>{t.legalName} ({t.planTier})</option>
+                  ))}
+                </select>
+                <button
+                  onClick={() => setShowNewTenantModal(true)}
+                  className="mt-2 w-full py-1.5 px-2.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/30 text-indigo-300 text-xs font-medium flex items-center justify-center gap-1.5"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Provision Client Tenant
+                </button>
+              </>
+            ) : (
+              <div className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-xs text-white font-semibold flex items-center gap-2">
+                <Building2 className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                <span className="truncate">{activeTenant.legalName}</span>
+              </div>
+            )}
           </div>
         </div>
 
@@ -592,7 +947,8 @@ export default function App() {
             { id: 'erp', label: 'ERP Catalog & Expenses', icon: Package },
             { id: 'erm', label: 'ERM Risk & Compliance', icon: ShieldAlert },
             { id: 'clients', label: 'Client CRM Directory', icon: Users },
-            { id: 'tenants', label: 'SaaS Reseller Admin', icon: Layers },
+            { id: 'developers', label: 'Developer API Keys', icon: Key },
+            ...(isSuperAdmin ? [{ id: 'tenants', label: 'SaaS Reseller Admin', icon: Layers }] : []),
             { id: 'settings', label: 'Company & Brand Setup', icon: Settings },
           ].map((item) => {
             const Icon = item.icon;
@@ -614,20 +970,29 @@ export default function App() {
           })}
         </nav>
 
-        <div className="p-4 border-t border-slate-800">
+        <div className="p-4 border-t border-slate-800 space-y-2">
+          <div className="text-[11px] text-slate-400 truncate px-1">{authUser.email}</div>
+          {isSuperAdmin && (
+            <button
+              onClick={() => setShowCloudModal(true)}
+              className={`w-full py-2 px-3 rounded-lg text-xs font-medium flex items-center justify-between border ${
+                sbConfig.connected
+                  ? 'bg-emerald-950/60 border-emerald-700/50 text-emerald-300'
+                  : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
+              }`}
+            >
+              <span className="flex items-center gap-2">
+                {sbConfig.connected ? <Cloud className="w-3.5 h-3.5 text-emerald-400" /> : <HardDrive className="w-3.5 h-3.5 text-amber-400" />}
+                {sbConfig.connected ? 'Supabase Cloud Live' : 'Connect Supabase DB'}
+              </span>
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          )}
           <button
-            onClick={() => setShowCloudModal(true)}
-            className={`w-full py-2 px-3 rounded-lg text-xs font-medium flex items-center justify-between border ${
-              sbConfig.connected
-                ? 'bg-emerald-950/60 border-emerald-700/50 text-emerald-300'
-                : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
-            }`}
+            onClick={handleLogout}
+            className="w-full py-2 px-3 rounded-lg bg-slate-900 hover:bg-rose-950/50 border border-slate-800 text-slate-300 hover:text-rose-300 text-xs font-medium flex items-center justify-center gap-2"
           >
-            <span className="flex items-center gap-2">
-              {sbConfig.connected ? <Cloud className="w-3.5 h-3.5 text-emerald-400" /> : <HardDrive className="w-3.5 h-3.5 text-amber-400" />}
-              {sbConfig.connected ? 'Supabase Cloud Live' : 'Connect Supabase DB'}
-            </span>
-            <ChevronRight className="w-3.5 h-3.5" />
+            <LogOut className="w-3.5 h-3.5" /> Sign Out
           </button>
         </div>
       </aside>
@@ -650,6 +1015,9 @@ export default function App() {
                     {activeTenant.rcNumber}
                   </span>
                 )}
+                <span className="px-2 py-0.5 text-[11px] font-semibold bg-indigo-100 text-indigo-700 rounded">
+                  {activeTenant.planTier}
+                </span>
               </div>
               <p className="text-xs text-slate-500 mt-0.5">
                 {activeTenant.tradingName ? `Trading as ${activeTenant.tradingName} • ` : ''}
@@ -700,7 +1068,9 @@ export default function App() {
             <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
               <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
                 <h2 className="font-semibold text-sm text-slate-900">Recent Invoices</h2>
-                <span className="text-xs text-slate-500">{tenantData.invoices.length} total records</span>
+                <span className="text-xs text-slate-500">
+                  {tenantData.invoices.length} {Number.isFinite(activeLimits.maxInvoices) ? `/ ${activeLimits.maxInvoices} limit` : 'total records'}
+                </span>
               </div>
               {tenantData.invoices.length === 0 ? (
                 <div className="p-8 text-center text-xs text-slate-500">
@@ -723,7 +1093,10 @@ export default function App() {
                       {tenantData.invoices.map((inv) => (
                         <tr key={inv.id} className="hover:bg-slate-50">
                           <td className="px-5 py-3 font-semibold">{inv.invoiceNumber}</td>
-                          <td className="px-5 py-3">{inv.clientCompany}</td>
+                          <td className="px-5 py-3">
+                            <div className="font-semibold">{inv.clientCompany}</div>
+                            {inv.clientName && <div className="text-[11px] text-slate-500">Attn: {inv.clientName}</div>}
+                          </td>
                           <td className="px-5 py-3">{inv.dueDate}</td>
                           <td className="px-5 py-3 font-semibold">{formatMoney(inv.totalAmount, inv.currency)}</td>
                           <td className="px-5 py-3">
@@ -788,16 +1161,28 @@ export default function App() {
                     className="w-full border border-slate-300 rounded-lg px-3 py-2"
                   >
                     <option value="">-- Select Saved Client --</option>
-                    {tenantData.clients.map((c) => <option key={c.id} value={c.id}>{c.company}</option>)}
+                    {tenantData.clients.map((c) => <option key={c.id} value={c.id}>{c.company} {c.name ? `(${c.name})` : ''}</option>)}
                   </select>
                 </div>
                 <div>
-                  <label className="font-medium text-slate-600 block mb-1">Client Company *</label>
-                  <input value={quoteForm.clientCompany} onChange={(e) => setQuoteForm({ ...quoteForm, clientCompany: e.target.value })} placeholder="Client Ltd" className="w-full border border-slate-300 rounded-lg px-3 py-2" />
+                  <label className="font-medium text-slate-600 block mb-1">Client Contact Name *</label>
+                  <input value={quoteForm.clientName} onChange={(e) => setQuoteForm({ ...quoteForm, clientName: e.target.value })} placeholder="e.g. Mr. Wilson Okpubigho" className="w-full border border-slate-300 rounded-lg px-3 py-2" />
+                </div>
+                <div>
+                  <label className="font-medium text-slate-600 block mb-1">Client Company Name</label>
+                  <input value={quoteForm.clientCompany} onChange={(e) => setQuoteForm({ ...quoteForm, clientCompany: e.target.value })} placeholder="e.g. OK Contractors Ltd" className="w-full border border-slate-300 rounded-lg px-3 py-2" />
+                </div>
+                <div>
+                  <label className="font-medium text-slate-600 block mb-1">Client Email / Phone</label>
+                  <input value={quoteForm.clientEmail} onChange={(e) => setQuoteForm({ ...quoteForm, clientEmail: e.target.value })} placeholder="client@company.com" className="w-full border border-slate-300 rounded-lg px-3 py-2" />
                 </div>
                 <div>
                   <label className="font-medium text-slate-600 block mb-1">Valid Until</label>
                   <input type="date" value={quoteForm.validUntil} onChange={(e) => setQuoteForm({ ...quoteForm, validUntil: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2" />
+                </div>
+                <div className="col-span-2">
+                  <label className="font-medium text-slate-600 block mb-1">Client Address</label>
+                  <input value={quoteForm.clientAddress} onChange={(e) => setQuoteForm({ ...quoteForm, clientAddress: e.target.value })} placeholder="Street, City, State" className="w-full border border-slate-300 rounded-lg px-3 py-2" />
                 </div>
               </div>
 
@@ -926,93 +1311,95 @@ export default function App() {
             </div>
 
             <div id="printable-document" className="bg-white p-8 rounded-xl border border-slate-200 shadow-sm relative overflow-hidden">
-              {activeTenant.watermarkEnabled && (
-                <div className="pointer-events-none select-none absolute inset-0 flex items-center justify-center opacity-[0.05] -rotate-30 text-3xl font-black tracking-widest text-slate-900 text-center">
-                  {activeTenant.watermarkText || activeTenant.legalName}
-                </div>
-              )}
-              <div className="flex justify-between items-start border-b border-slate-200 pb-5">
-                <div>
-                  {activeTenant.logoUrl && (
-                    <img
-                      src={activeTenant.logoUrl}
-                      alt={activeTenant.legalName}
-                      className="h-14 w-auto object-contain mb-2"
-                    />
-                  )}
-                  <div className="text-lg font-black text-slate-900">{activeTenant.legalName}</div>
-                  {activeTenant.rcNumber && <div className="text-xs text-slate-500">{activeTenant.rcNumber}</div>}
-                  <div className="text-xs text-slate-500">{activeTenant.address}</div>
-                  <div className="text-xs text-slate-500">{activeTenant.email}</div>
-                </div>
-                <div className="text-right">
-                  <div className="text-xl font-black text-indigo-600">QUOTATION</div>
-                  <div className="text-xs font-semibold text-slate-700 mt-1">{quoteForm.quoteNumber}</div>
-                  <div className="text-xs text-slate-500">Valid Until: {quoteForm.validUntil}</div>
-                </div>
-              </div>
-
-              <div className="mt-5 text-xs">
-                <div className="text-slate-400 uppercase font-semibold">Prepared For</div>
-                <div className="font-bold text-slate-900 text-sm mt-0.5">{quoteForm.clientCompany || 'Client Company Name'}</div>
-                {quoteForm.clientAddress && <div className="text-slate-600">{quoteForm.clientAddress}</div>}
-              </div>
-
-              {quoteForm.scopeSummary && (
-                <div className="mt-4 p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700 whitespace-pre-line">
-                  <div className="font-bold text-slate-900 mb-1">Scope of Work</div>
-                  {quoteForm.scopeSummary}
-                </div>
-              )}
-
-              <table className="w-full text-left text-xs mt-5 border-collapse">
-                <thead>
-                  <tr className="border-b-2 border-slate-900 text-slate-700">
-                    <th className="py-2">Description</th>
-                    <th className="py-2 text-right">Qty</th>
-                    <th className="py-2 text-right">Rate</th>
-                    <th className="py-2 text-right">Amount</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200">
-                  {quoteForm.items.map((item) => (
-                    <tr key={item.id}>
-                      <td className="py-2.5">{item.description || '—'}</td>
-                      <td className="py-2.5 text-right">{item.qty}</td>
-                      <td className="py-2.5 text-right">{formatMoney(item.rate, quoteForm.currency)}</td>
-                      <td className="py-2.5 text-right font-semibold">{formatMoney(item.qty * item.rate, quoteForm.currency)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-
-              <div className="mt-6 flex justify-end">
-                <div className="w-60 space-y-1.5 text-xs">
-                  <div className="flex justify-between"><span>Subtotal:</span><span>{formatMoney(quoteTotals.subtotal, quoteForm.currency)}</span></div>
-                  {Number(quoteForm.discount) > 0 && (
-                    <div className="flex justify-between text-emerald-700"><span>Discount:</span><span>-{formatMoney(quoteForm.discount, quoteForm.currency)}</span></div>
-                  )}
-                  <div className="flex justify-between"><span>VAT ({quoteForm.vatRate}%):</span><span>{formatMoney(quoteTotals.vatAmount, quoteForm.currency)}</span></div>
-                  <div className="flex justify-between font-black text-sm border-t border-slate-900 pt-1.5">
-                    <span>Total Estimate:</span><span>{formatMoney(quoteTotals.total, quoteForm.currency)}</span>
+              <DocumentWatermark />
+              <div className="relative z-10">
+                <div className="flex justify-between items-start border-b border-slate-200 pb-5">
+                  <div>
+                    {activeTenant.logoUrl && (
+                      <img
+                        src={activeTenant.logoUrl}
+                        alt={activeTenant.legalName}
+                        className="h-14 w-auto object-contain mb-2"
+                      />
+                    )}
+                    <div className="text-lg font-black text-slate-900">{activeTenant.legalName}</div>
+                    {activeTenant.rcNumber && <div className="text-xs text-slate-500">{activeTenant.rcNumber}</div>}
+                    <div className="text-xs text-slate-500">{activeTenant.address}</div>
+                    <div className="text-xs text-slate-500">{activeTenant.email}</div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-xl font-black text-indigo-600">QUOTATION</div>
+                    <div className="text-xs font-semibold text-slate-700 mt-1">{quoteForm.quoteNumber}</div>
+                    <div className="text-xs text-slate-500">Valid Until: {quoteForm.validUntil}</div>
                   </div>
                 </div>
-              </div>
 
-              {activeTenant.stampUrl && (
-                <div className="mt-8 flex justify-end">
-                  <div className="text-center">
-                    <img
-                      src={activeTenant.stampUrl}
-                      alt="Authorized Stamp"
-                      className="h-20 w-auto object-contain mx-auto"
-                    />
-                    <div className="text-[11px] font-semibold text-slate-600 border-t border-slate-300 pt-1 mt-1">
-                      Authorized Signatory • {activeTenant.legalName}
+                <div className="mt-5 text-xs">
+                  <div className="text-slate-400 uppercase font-semibold">Prepared For</div>
+                  {quoteForm.clientName && <div className="font-bold text-slate-900 text-sm mt-0.5">{quoteForm.clientName}</div>}
+                  <div className={`${quoteForm.clientName ? 'font-semibold text-slate-700' : 'font-bold text-slate-900 text-sm mt-0.5'}`}>
+                    {quoteForm.clientCompany || (!quoteForm.clientName ? 'Client Name / Company' : '')}
+                  </div>
+                  {quoteForm.clientEmail && <div className="text-slate-600">{quoteForm.clientEmail}</div>}
+                  {quoteForm.clientAddress && <div className="text-slate-600">{quoteForm.clientAddress}</div>}
+                </div>
+
+                {quoteForm.scopeSummary && (
+                  <div className="mt-4 p-3 rounded-lg bg-slate-50/90 border border-slate-200 text-xs text-slate-700 whitespace-pre-line">
+                    <div className="font-bold text-slate-900 mb-1">Scope of Work</div>
+                    {quoteForm.scopeSummary}
+                  </div>
+                )}
+
+                <table className="w-full text-left text-xs mt-5 border-collapse">
+                  <thead>
+                    <tr className="border-b-2 border-slate-900 text-slate-700">
+                      <th className="py-2">Description</th>
+                      <th className="py-2 text-right">Qty</th>
+                      <th className="py-2 text-right">Rate</th>
+                      <th className="py-2 text-right">Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {quoteForm.items.map((item) => (
+                      <tr key={item.id}>
+                        <td className="py-2.5">{item.description || '—'}</td>
+                        <td className="py-2.5 text-right">{item.qty}</td>
+                        <td className="py-2.5 text-right">{formatMoney(item.rate, quoteForm.currency)}</td>
+                        <td className="py-2.5 text-right font-semibold">{formatMoney(item.qty * item.rate, quoteForm.currency)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+
+                <div className="mt-6 flex justify-end">
+                  <div className="w-60 space-y-1.5 text-xs">
+                    <div className="flex justify-between"><span>Subtotal:</span><span>{formatMoney(quoteTotals.subtotal, quoteForm.currency)}</span></div>
+                    {Number(quoteForm.discount) > 0 && (
+                      <div className="flex justify-between text-emerald-700"><span>Discount:</span><span>-{formatMoney(quoteForm.discount, quoteForm.currency)}</span></div>
+                    )}
+                    <div className="flex justify-between"><span>VAT ({quoteForm.vatRate}%):</span><span>{formatMoney(quoteTotals.vatAmount, quoteForm.currency)}</span></div>
+                    <div className="flex justify-between font-black text-sm border-t border-slate-900 pt-1.5">
+                      <span>Total Estimate:</span><span>{formatMoney(quoteTotals.total, quoteForm.currency)}</span>
                     </div>
                   </div>
                 </div>
-              )}
+
+                {activeTenant.stampUrl && (
+                  <div className="mt-8 flex justify-end">
+                    <div className="text-center">
+                      <img
+                        src={activeTenant.stampUrl}
+                        alt="Authorized Stamp"
+                        className="h-20 w-auto object-contain mx-auto"
+                      />
+                      <div className="text-[11px] font-semibold text-slate-600 border-t border-slate-300 pt-1 mt-1">
+                        Authorized Signatory • {activeTenant.legalName}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         )}
@@ -1020,7 +1407,14 @@ export default function App() {
         {activeTab === 'invoices' && (
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
             <div className="bg-white p-6 rounded-xl border border-slate-200 space-y-4">
-              <h2 className="font-bold text-base">Company Tax Invoice Generator</h2>
+              <div className="flex items-center justify-between">
+                <h2 className="font-bold text-base">Company Tax Invoice Generator</h2>
+                {Number.isFinite(activeLimits.maxInvoices) && (
+                  <span className="text-[11px] font-semibold text-amber-700 bg-amber-50 px-2.5 py-1 rounded">
+                    {tenantData.invoices.length} / {activeLimits.maxInvoices} Invoices Used
+                  </span>
+                )}
+              </div>
               <div className="grid grid-cols-2 gap-3 text-xs">
                 <div>
                   <label className="font-medium text-slate-600 block mb-1">Invoice Number</label>
@@ -1037,16 +1431,28 @@ export default function App() {
                     className="w-full border border-slate-300 rounded-lg px-3 py-2"
                   >
                     <option value="">-- Select Saved Client --</option>
-                    {tenantData.clients.map((c) => <option key={c.id} value={c.id}>{c.company}</option>)}
+                    {tenantData.clients.map((c) => <option key={c.id} value={c.id}>{c.company} {c.name ? `(${c.name})` : ''}</option>)}
                   </select>
                 </div>
                 <div>
-                  <label className="font-medium text-slate-600 block mb-1">Client Company *</label>
-                  <input value={invForm.clientCompany} onChange={(e) => setInvForm({ ...invForm, clientCompany: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2" />
+                  <label className="font-medium text-slate-600 block mb-1">Client Contact Name *</label>
+                  <input value={invForm.clientName} onChange={(e) => setInvForm({ ...invForm, clientName: e.target.value })} placeholder="e.g. Mr. Wilson Okpubigho" className="w-full border border-slate-300 rounded-lg px-3 py-2" />
+                </div>
+                <div>
+                  <label className="font-medium text-slate-600 block mb-1">Client Company Name</label>
+                  <input value={invForm.clientCompany} onChange={(e) => setInvForm({ ...invForm, clientCompany: e.target.value })} placeholder="e.g. OK Contractors Ltd" className="w-full border border-slate-300 rounded-lg px-3 py-2" />
+                </div>
+                <div>
+                  <label className="font-medium text-slate-600 block mb-1">Client Email / Phone</label>
+                  <input value={invForm.clientEmail} onChange={(e) => setInvForm({ ...invForm, clientEmail: e.target.value })} placeholder="client@company.com" className="w-full border border-slate-300 rounded-lg px-3 py-2" />
                 </div>
                 <div>
                   <label className="font-medium text-slate-600 block mb-1">Due Date</label>
                   <input type="date" value={invForm.dueDate} onChange={(e) => setInvForm({ ...invForm, dueDate: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2" />
+                </div>
+                <div className="col-span-2">
+                  <label className="font-medium text-slate-600 block mb-1">Client Address</label>
+                  <input value={invForm.clientAddress} onChange={(e) => setInvForm({ ...invForm, clientAddress: e.target.value })} placeholder="Street, City, State" className="w-full border border-slate-300 rounded-lg px-3 py-2" />
                 </div>
               </div>
 
@@ -1139,18 +1545,53 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3 text-xs">
-                <div>
-                  <label className="text-slate-600 block mb-1">Gateway</label>
-                  <select value={invForm.paymentGateway} onChange={(e) => setInvForm({ ...invForm, paymentGateway: e.target.value })} className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5">
-                    <option value="Paystack">Paystack</option>
-                    <option value="Flutterwave">Flutterwave</option>
-                    <option value="Direct Bank Transfer">Direct Bank Transfer</option>
-                  </select>
+              {/* CORPORATE BANK ACCOUNT DETAILS & PAYMENT GATEWAY */}
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3 text-xs">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="font-semibold text-slate-700 block mb-1">Payment Method / Gateway</label>
+                    <select value={invForm.paymentGateway} onChange={(e) => setInvForm({ ...invForm, paymentGateway: e.target.value })} className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5">
+                      <option value="Direct Bank Transfer">Direct Bank Transfer</option>
+                      <option value="Paystack">Paystack</option>
+                      <option value="Flutterwave">Flutterwave</option>
+                    </select>
+                  </div>
+                  {invForm.paymentGateway !== 'Direct Bank Transfer' && (
+                    <div>
+                      <label className="font-semibold text-slate-700 block mb-1">Checkout Payment URL</label>
+                      <input value={invForm.paymentLink} onChange={(e) => setInvForm({ ...invForm, paymentLink: e.target.value })} placeholder="https://paystack.com/pay/..." className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5" />
+                    </div>
+                  )}
                 </div>
-                <div>
-                  <label className="text-slate-600 block mb-1">Checkout Payment URL</label>
-                  <input value={invForm.paymentLink} onChange={(e) => setInvForm({ ...invForm, paymentLink: e.target.value })} placeholder="https://paystack.com/pay/..." className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5" />
+
+                <div className="grid grid-cols-3 gap-2.5 pt-2 border-t border-slate-200">
+                  <div>
+                    <label className="font-semibold text-slate-700 block mb-1">Corporate Bank Name</label>
+                    <input
+                      value={invForm.bankName}
+                      onChange={(e) => setInvForm({ ...invForm, bankName: e.target.value })}
+                      placeholder="e.g. Zenith / GTBank / Access"
+                      className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-semibold text-slate-700 block mb-1">Account Name</label>
+                    <input
+                      value={invForm.accountName}
+                      onChange={(e) => setInvForm({ ...invForm, accountName: e.target.value })}
+                      placeholder="KRISHNYANSH ZENOVA PEAKS LTD"
+                      className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-semibold text-slate-700 block mb-1">Account Number</label>
+                    <input
+                      value={invForm.accountNumber}
+                      onChange={(e) => setInvForm({ ...invForm, accountNumber: e.target.value })}
+                      placeholder="10-digit NUBAN"
+                      className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5"
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -1165,103 +1606,105 @@ export default function App() {
             </div>
 
             <div id="printable-document" className="bg-white p-8 rounded-xl border border-slate-200 shadow-sm relative overflow-hidden">
-              {activeTenant.watermarkEnabled && (
-                <div className="pointer-events-none select-none absolute inset-0 flex items-center justify-center opacity-[0.05] -rotate-30 text-3xl font-black tracking-widest text-slate-900 text-center">
-                  {activeTenant.watermarkText || activeTenant.legalName}
+              <DocumentWatermark />
+              <div className="relative z-10">
+                <div className="flex justify-between items-start border-b border-slate-200 pb-5">
+                  <div>
+                    {activeTenant.logoUrl && (
+                      <img
+                        src={activeTenant.logoUrl}
+                        alt={activeTenant.legalName}
+                        className="h-14 w-auto object-contain mb-2"
+                      />
+                    )}
+                    <div className="text-lg font-black text-slate-900">{activeTenant.legalName}</div>
+                    {activeTenant.rcNumber && <div className="text-xs text-slate-500">{activeTenant.rcNumber} {activeTenant.tin ? `• TIN: ${activeTenant.tin}` : ''}</div>}
+                    <div className="text-xs text-slate-500">{activeTenant.address}</div>
+                    <div className="text-xs text-slate-500">{activeTenant.email}</div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-xl font-black text-slate-900">INVOICE</div>
+                    <div className="text-xs font-semibold text-indigo-600 mt-1">{invForm.invoiceNumber}</div>
+                    <div className="text-xs text-slate-500">Issued: {invForm.issueDate}</div>
+                    <div className="text-xs text-slate-500">Due: {invForm.dueDate}</div>
+                  </div>
                 </div>
-              )}
-              <div className="flex justify-between items-start border-b border-slate-200 pb-5">
-                <div>
-                  {activeTenant.logoUrl && (
-                    <img
-                      src={activeTenant.logoUrl}
-                      alt={activeTenant.legalName}
-                      className="h-14 w-auto object-contain mb-2"
-                    />
-                  )}
-                  <div className="text-lg font-black text-slate-900">{activeTenant.legalName}</div>
-                  {activeTenant.rcNumber && <div className="text-xs text-slate-500">{activeTenant.rcNumber} {activeTenant.tin ? `• TIN: ${activeTenant.tin}` : ''}</div>}
-                  <div className="text-xs text-slate-500">{activeTenant.address}</div>
-                  <div className="text-xs text-slate-500">{activeTenant.email}</div>
-                </div>
-                <div className="text-right">
-                  <div className="text-xl font-black text-slate-900">INVOICE</div>
-                  <div className="text-xs font-semibold text-indigo-600 mt-1">{invForm.invoiceNumber}</div>
-                  <div className="text-xs text-slate-500">Issued: {invForm.issueDate}</div>
-                  <div className="text-xs text-slate-500">Due: {invForm.dueDate}</div>
-                </div>
-              </div>
 
-              <div className="mt-5 text-xs">
-                <div className="text-slate-400 uppercase font-semibold">Bill To</div>
-                <div className="font-bold text-slate-900 text-sm mt-0.5">{invForm.clientCompany || 'Client Company Name'}</div>
-                {invForm.clientAddress && <div className="text-slate-600">{invForm.clientAddress}</div>}
-              </div>
+                <div className="mt-5 text-xs">
+                  <div className="text-slate-400 uppercase font-semibold">Bill To</div>
+                  {invForm.clientName && <div className="font-bold text-slate-900 text-sm mt-0.5">{invForm.clientName}</div>}
+                  <div className={`${invForm.clientName ? 'font-semibold text-slate-700' : 'font-bold text-slate-900 text-sm mt-0.5'}`}>
+                    {invForm.clientCompany || (!invForm.clientName ? 'Client Name / Company' : '')}
+                  </div>
+                  {invForm.clientEmail && <div className="text-slate-600">{invForm.clientEmail}</div>}
+                  {invForm.clientAddress && <div className="text-slate-600">{invForm.clientAddress}</div>}
+                </div>
 
-              <table className="w-full text-left text-xs mt-6 border-collapse">
-                <thead>
-                  <tr className="border-b-2 border-slate-900 text-slate-700">
-                    <th className="py-2">Description</th>
-                    <th className="py-2 text-right">Qty</th>
-                    <th className="py-2 text-right">Rate</th>
-                    <th className="py-2 text-right">Amount</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200">
-                  {invForm.items.map((item) => (
-                    <tr key={item.id}>
-                      <td className="py-2.5">{item.description || '—'}</td>
-                      <td className="py-2.5 text-right">{item.qty}</td>
-                      <td className="py-2.5 text-right">{formatMoney(item.rate, invForm.currency)}</td>
-                      <td className="py-2.5 text-right font-semibold">{formatMoney(item.qty * item.rate, invForm.currency)}</td>
+                <table className="w-full text-left text-xs mt-6 border-collapse">
+                  <thead>
+                    <tr className="border-b-2 border-slate-900 text-slate-700">
+                      <th className="py-2">Description</th>
+                      <th className="py-2 text-right">Qty</th>
+                      <th className="py-2 text-right">Rate</th>
+                      <th className="py-2 text-right">Amount</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {invForm.items.map((item) => (
+                      <tr key={item.id}>
+                        <td className="py-2.5">{item.description || '—'}</td>
+                        <td className="py-2.5 text-right">{item.qty}</td>
+                        <td className="py-2.5 text-right">{formatMoney(item.rate, invForm.currency)}</td>
+                        <td className="py-2.5 text-right font-semibold">{formatMoney(item.qty * item.rate, invForm.currency)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
 
-              <div className="mt-6 flex justify-between items-start gap-6">
-                <div className="text-xs text-slate-600 space-y-1 max-w-xs">
-                  {activeTenant.bankName && (
-                    <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
-                      <div className="font-bold text-slate-900 mb-1">Bank Transfer Details</div>
-                      <div>Bank: {activeTenant.bankName}</div>
-                      <div>Account Name: {activeTenant.accountName}</div>
-                      <div>Account No: {activeTenant.accountNumber}</div>
-                    </div>
-                  )}
-                  {invForm.paymentLink && (
-                    <div className="text-indigo-600 font-medium break-all pt-1">
-                      Pay Online ({invForm.paymentGateway}): {invForm.paymentLink}
-                    </div>
-                  )}
-                </div>
+                <div className="mt-6 flex justify-between items-start gap-6">
+                  <div className="text-xs text-slate-600 space-y-2 max-w-xs">
+                    {(invForm.bankName || invForm.accountNumber) && (
+                      <div className="p-3 rounded-lg bg-slate-50/90 border border-slate-200">
+                        <div className="font-bold text-slate-900 mb-1">Corporate Bank Account Details</div>
+                        {invForm.bankName && <div><span className="text-slate-500">Bank:</span> <span className="font-semibold">{invForm.bankName}</span></div>}
+                        {invForm.accountName && <div><span className="text-slate-500">Account Name:</span> <span className="font-semibold">{invForm.accountName}</span></div>}
+                        {invForm.accountNumber && <div><span className="text-slate-500">Account No:</span> <span className="font-bold text-slate-900">{invForm.accountNumber}</span></div>}
+                      </div>
+                    )}
+                    {invForm.paymentLink && invForm.paymentGateway !== 'Direct Bank Transfer' && (
+                      <div className="text-indigo-600 font-medium break-all">
+                        Pay Online ({invForm.paymentGateway}): {invForm.paymentLink}
+                      </div>
+                    )}
+                  </div>
 
-                <div className="w-60 space-y-1.5 text-xs">
-                  <div className="flex justify-between"><span>Subtotal:</span><span>{formatMoney(invTotals.subtotal, invForm.currency)}</span></div>
-                  {Number(invForm.discount) > 0 && (
-                    <div className="flex justify-between text-emerald-700"><span>Discount:</span><span>-{formatMoney(invForm.discount, invForm.currency)}</span></div>
-                  )}
-                  <div className="flex justify-between"><span>VAT ({invForm.vatRate}%):</span><span>{formatMoney(invTotals.vatAmount, invForm.currency)}</span></div>
-                  <div className="flex justify-between font-black text-sm border-t border-slate-900 pt-1.5">
-                    <span>Total Due:</span><span>{formatMoney(invTotals.total, invForm.currency)}</span>
+                  <div className="w-60 space-y-1.5 text-xs">
+                    <div className="flex justify-between"><span>Subtotal:</span><span>{formatMoney(invTotals.subtotal, invForm.currency)}</span></div>
+                    {Number(invForm.discount) > 0 && (
+                      <div className="flex justify-between text-emerald-700"><span>Discount:</span><span>-{formatMoney(invForm.discount, invForm.currency)}</span></div>
+                    )}
+                    <div className="flex justify-between"><span>VAT ({invForm.vatRate}%):</span><span>{formatMoney(invTotals.vatAmount, invForm.currency)}</span></div>
+                    <div className="flex justify-between font-black text-sm border-t border-slate-900 pt-1.5">
+                      <span>Total Due:</span><span>{formatMoney(invTotals.total, invForm.currency)}</span>
+                    </div>
                   </div>
                 </div>
+
+                {activeTenant.stampUrl && (
+                  <div className="mt-8 flex justify-end">
+                    <div className="text-center">
+                      <img
+                        src={activeTenant.stampUrl}
+                        alt="Authorized Stamp"
+                        className="h-20 w-auto object-contain mx-auto"
+                      />
+                      <div className="text-[11px] font-semibold text-slate-600 border-t border-slate-300 pt-1 mt-1">
+                        Authorized Signatory • {activeTenant.legalName}
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
-
-              {activeTenant.stampUrl && (
-                <div className="mt-8 flex justify-end">
-                  <div className="text-center">
-                    <img
-                      src={activeTenant.stampUrl}
-                      alt="Authorized Stamp"
-                      className="h-20 w-auto object-contain mx-auto"
-                    />
-                    <div className="text-[11px] font-semibold text-slate-600 border-t border-slate-300 pt-1 mt-1">
-                      Authorized Signatory • {activeTenant.legalName}
-                    </div>
-                  </div>
-                </div>
-              )}
             </div>
           </div>
         )}
@@ -1269,9 +1712,16 @@ export default function App() {
         {activeTab === 'plans' && (
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
             <div className="xl:col-span-4 bg-white p-6 rounded-xl border border-slate-200 space-y-3 h-fit">
-              <h2 className="font-bold text-base flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-indigo-600" /> AI Business Plan Intake
-              </h2>
+              <div className="flex items-center justify-between">
+                <h2 className="font-bold text-base flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-indigo-600" /> AI Business Plan Intake
+                </h2>
+                {Number.isFinite(activeLimits.maxPlans) && (
+                  <span className="text-[11px] font-semibold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded">
+                    {tenantData.plans.length} / {activeLimits.maxPlans}
+                  </span>
+                )}
+              </div>
               <div className="text-xs space-y-3">
                 <div>
                   <label className="font-medium text-slate-600 block mb-1">Client Business Name *</label>
@@ -1312,84 +1762,82 @@ export default function App() {
                 </div>
               ) : (
                 <div id="printable-document" className="bg-white p-8 rounded-xl border border-slate-200 space-y-6 relative overflow-hidden">
-                  {activeTenant.watermarkEnabled && (
-                    <div className="pointer-events-none select-none absolute inset-0 flex items-center justify-center opacity-[0.04] -rotate-30 text-3xl font-black tracking-widest text-slate-900">
-                      {activeTenant.watermarkText || activeTenant.legalName}
+                  <DocumentWatermark />
+                  <div className="relative z-10 space-y-6">
+                    <div className="flex items-center justify-between border-b border-slate-200 pb-4">
+                      <div>
+                        {activeTenant.logoUrl && (
+                          <img
+                            src={activeTenant.logoUrl}
+                            alt={activeTenant.legalName}
+                            className="h-12 w-auto object-contain mb-2"
+                          />
+                        )}
+                        <div className="text-[11px] font-bold uppercase text-indigo-600">Prepared by {activeTenant.legalName}</div>
+                        <h2 className="text-2xl font-black text-slate-900 mt-0.5">{activePlan.businessName}</h2>
+                        <div className="text-xs text-slate-500">{activePlan.industry} • {activePlan.location}</div>
+                      </div>
+                      <div className="flex gap-2">
+                        <button onClick={() => setPlanViewMode(planViewMode === 'edit' ? 'preview' : 'edit')} className="px-3 py-1.5 border border-slate-300 rounded-lg text-xs font-semibold">
+                          {planViewMode === 'edit' ? 'Document View' : 'Edit Sections'}
+                        </button>
+                        <button onClick={() => window.print()} className="px-3 py-1.5 bg-slate-900 text-white rounded-lg text-xs font-semibold flex items-center gap-1">
+                          <Printer className="w-3.5 h-3.5" /> PDF
+                        </button>
+                      </div>
                     </div>
-                  )}
-                  <div className="flex items-center justify-between border-b border-slate-200 pb-4">
+
+                    {[
+                      ['executiveSummary', '1. Executive Summary'],
+                      ['marketAnalysis', '2. Market & Industry Analysis'],
+                      ['productsServices', '3. Products & Service Architecture'],
+                      ['marketingStrategy', '4. Go-To-Market & Growth Strategy'],
+                      ['operationsPlan', '5. Operations & Governance Plan'],
+                      ['financialNarrative', '6. Financial Assumptions'],
+                    ].map(([key, title]) => (
+                      <div key={key} className="space-y-1.5">
+                        <h3 className="font-bold text-sm text-slate-900">{title}</h3>
+                        {planViewMode === 'edit' ? (
+                          <textarea
+                            rows={3}
+                            value={activePlan.sections[key]}
+                            onChange={(e) => setActivePlan({ ...activePlan, sections: { ...activePlan.sections, [key]: e.target.value } })}
+                            className="w-full border border-slate-200 rounded-lg p-2.5 text-xs text-slate-700"
+                          />
+                        ) : (
+                          <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-line">{activePlan.sections[key]}</p>
+                        )}
+                      </div>
+                    ))}
+
                     <div>
-                      {activeTenant.logoUrl && (
-                        <img
-                          src={activeTenant.logoUrl}
-                          alt={activeTenant.legalName}
-                          className="h-12 w-auto object-contain mb-2"
-                        />
-                      )}
-                      <div className="text-[11px] font-bold uppercase text-indigo-600">Prepared by {activeTenant.legalName}</div>
-                      <h2 className="text-2xl font-black text-slate-900 mt-0.5">{activePlan.businessName}</h2>
-                      <div className="text-xs text-slate-500">{activePlan.industry} • {activePlan.location}</div>
+                      <h3 className="font-bold text-sm text-slate-900 mb-2">7. 3-Year Profit & Loss Projection ({activePlan.currency})</h3>
+                      <table className="w-full text-left text-xs border border-slate-200">
+                        <thead className="bg-slate-100">
+                          <tr>
+                            <th className="p-2.5 border-b">Period</th>
+                            <th className="p-2.5 border-b text-right">Revenue</th>
+                            <th className="p-2.5 border-b text-right">Direct Costs</th>
+                            <th className="p-2.5 border-b text-right">Operating Exp</th>
+                            <th className="p-2.5 border-b text-right">Net Profit</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-200">
+                          {activePlan.financials.map((row, idx) => {
+                            const net = Number(row.revenue) - Number(row.cogs) - Number(row.opex);
+                            return (
+                              <tr key={idx}>
+                                <td className="p-2.5 font-semibold">{row.year}</td>
+                                <td className="p-2.5 text-right">{formatMoney(row.revenue, activePlan.currency)}</td>
+                                <td className="p-2.5 text-right">{formatMoney(row.cogs, activePlan.currency)}</td>
+                                <td className="p-2.5 text-right">{formatMoney(row.opex, activePlan.currency)}</td>
+                                <td className="p-2.5 text-right font-bold text-emerald-700">{formatMoney(net, activePlan.currency)}</td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
                     </div>
-                    <div className="flex gap-2">
-                      <button onClick={() => setPlanViewMode(planViewMode === 'edit' ? 'preview' : 'edit')} className="px-3 py-1.5 border border-slate-300 rounded-lg text-xs font-semibold">
-                        {planViewMode === 'edit' ? 'Document View' : 'Edit Sections'}
-                      </button>
-                      <button onClick={() => window.print()} className="px-3 py-1.5 bg-slate-900 text-white rounded-lg text-xs font-semibold flex items-center gap-1">
-                        <Printer className="w-3.5 h-3.5" /> PDF
-                      </button>
-                    </div>
-                  </div>
-
-                  {[
-                    ['executiveSummary', '1. Executive Summary'],
-                    ['marketAnalysis', '2. Market & Industry Analysis'],
-                    ['productsServices', '3. Products & Service Architecture'],
-                    ['marketingStrategy', '4. Go-To-Market & Growth Strategy'],
-                    ['operationsPlan', '5. Operations & Governance Plan'],
-                    ['financialNarrative', '6. Financial Assumptions'],
-                  ].map(([key, title]) => (
-                    <div key={key} className="space-y-1.5">
-                      <h3 className="font-bold text-sm text-slate-900">{title}</h3>
-                      {planViewMode === 'edit' ? (
-                        <textarea
-                          rows={3}
-                          value={activePlan.sections[key]}
-                          onChange={(e) => setActivePlan({ ...activePlan, sections: { ...activePlan.sections, [key]: e.target.value } })}
-                          className="w-full border border-slate-200 rounded-lg p-2.5 text-xs text-slate-700"
-                        />
-                      ) : (
-                        <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-line">{activePlan.sections[key]}</p>
-                      )}
-                    </div>
-                  ))}
-
-                  <div>
-                    <h3 className="font-bold text-sm text-slate-900 mb-2">7. 3-Year Profit & Loss Projection ({activePlan.currency})</h3>
-                    <table className="w-full text-left text-xs border border-slate-200">
-                      <thead className="bg-slate-100">
-                        <tr>
-                          <th className="p-2.5 border-b">Period</th>
-                          <th className="p-2.5 border-b text-right">Revenue</th>
-                          <th className="p-2.5 border-b text-right">Direct Costs</th>
-                          <th className="p-2.5 border-b text-right">Operating Exp</th>
-                          <th className="p-2.5 border-b text-right">Net Profit</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-200">
-                        {activePlan.financials.map((row, idx) => {
-                          const net = Number(row.revenue) - Number(row.cogs) - Number(row.opex);
-                          return (
-                            <tr key={idx}>
-                              <td className="p-2.5 font-semibold">{row.year}</td>
-                              <td className="p-2.5 text-right">{formatMoney(row.revenue, activePlan.currency)}</td>
-                              <td className="p-2.5 text-right">{formatMoney(row.cogs, activePlan.currency)}</td>
-                              <td className="p-2.5 text-right">{formatMoney(row.opex, activePlan.currency)}</td>
-                              <td className="p-2.5 text-right font-bold text-emerald-700">{formatMoney(net, activePlan.currency)}</td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
                   </div>
                 </div>
               )}
@@ -1606,7 +2054,7 @@ export default function App() {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!newClient.company) return;
+                if (!newClient.company && !newClient.name) return;
                 updateTenantData((c) => ({ ...c, clients: [{ id: `cli-${Date.now()}`, ...newClient }, ...c.clients] }));
                 setNewClient({ name: '', company: '', rcOrTin: '', email: '', phone: '', address: '' });
                 showToast('Client saved to CRM');
@@ -1614,8 +2062,8 @@ export default function App() {
               className="bg-white p-6 rounded-xl border border-slate-200 space-y-3 text-xs h-fit"
             >
               <h2 className="font-bold text-base">Add Client to CRM</h2>
-              <input required placeholder="Client Company Name *" value={newClient.company} onChange={(e) => setNewClient({ ...newClient, company: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2" />
-              <input placeholder="Contact Person" value={newClient.name} onChange={(e) => setNewClient({ ...newClient, name: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2" />
+              <input placeholder="Client Contact Name *" value={newClient.name} onChange={(e) => setNewClient({ ...newClient, name: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2" />
+              <input placeholder="Client Company Name" value={newClient.company} onChange={(e) => setNewClient({ ...newClient, company: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2" />
               <input placeholder="RC Number / TIN" value={newClient.rcOrTin} onChange={(e) => setNewClient({ ...newClient, rcOrTin: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2" />
               <input type="email" placeholder="Email" value={newClient.email} onChange={(e) => setNewClient({ ...newClient, email: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2" />
               <input placeholder="Phone" value={newClient.phone} onChange={(e) => setNewClient({ ...newClient, phone: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2" />
@@ -1632,8 +2080,8 @@ export default function App() {
                   {tenantData.clients.map((c) => (
                     <div key={c.id} className="py-3 flex justify-between items-center">
                       <div>
-                        <div className="font-bold text-slate-900">{c.company}</div>
-                        <div className="text-slate-500">{c.name} {c.email ? `• ${c.email}` : ''} {c.rcOrTin ? `• ${c.rcOrTin}` : ''}</div>
+                        <div className="font-bold text-slate-900">{c.name || c.company}</div>
+                        <div className="text-slate-500">{c.company} {c.email ? `• ${c.email}` : ''} {c.rcOrTin ? `• ${c.rcOrTin}` : ''}</div>
                       </div>
                       <div className="flex gap-2">
                         <button
@@ -1663,33 +2111,124 @@ export default function App() {
           </div>
         )}
 
-        {activeTab === 'tenants' && (
+        {activeTab === 'developers' && (
+          <div className="max-w-3xl bg-white p-6 rounded-xl border border-slate-200 space-y-5 text-xs">
+            <div>
+              <h2 className="font-bold text-base flex items-center gap-2">
+                <Key className="w-4 h-4 text-indigo-600" /> Developer REST API Keys & Endpoints
+              </h2>
+              <p className="text-slate-500 mt-1">
+                Generate scoped API credentials so external apps, POS systems, or client developers can push/pull invoices and clients for <span className="font-semibold text-slate-700">{activeTenant.legalName}</span>.
+              </p>
+            </div>
+
+            <div className="p-4 rounded-xl bg-slate-900 text-slate-200 space-y-2 font-mono text-[11px]">
+              <div className="text-indigo-400 font-semibold">Supabase REST Base Endpoint:</div>
+              <div>{sbConfig.url ? `${sbConfig.url}/rest/v1/invoices` : 'https://<your-project>.supabase.co/rest/v1/invoices'}</div>
+              <div className="text-slate-400 pt-1">Headers: apikey: &lt;PUBLISHABLE_KEY&gt; | Authorization: Bearer &lt;SESSION_TOKEN&gt;</div>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!newApiKeyLabel.trim()) return;
+                const randomToken = `zbs_live_${Math.random().toString(36).substring(2, 14)}${Math.random().toString(36).substring(2, 14)}`;
+                const keyObj = {
+                  id: `key-${Date.now()}`,
+                  label: newApiKeyLabel.trim(),
+                  token: randomToken,
+                  tenantId: activeTenant.id,
+                  createdAt: new Date().toISOString().split('T')[0],
+                };
+                updateTenantData((c) => ({ ...c, apiKeys: [keyObj, ...(c.apiKeys || [])] }));
+                setNewApiKeyLabel('');
+                showToast('Developer API Key generated');
+              }}
+              className="flex gap-2"
+            >
+              <input
+                required
+                placeholder="Key label (e.g. POS Integration, Website Checkout)"
+                value={newApiKeyLabel}
+                onChange={(e) => setNewApiKeyLabel(e.target.value)}
+                className="flex-1 border border-slate-300 rounded-lg px-3 py-2"
+              />
+              <button type="submit" className="px-4 py-2 bg-indigo-600 text-white rounded-lg font-semibold">
+                Generate API Key
+              </button>
+            </form>
+
+            <div className="divide-y divide-slate-100">
+              {(tenantData.apiKeys || []).length === 0 ? (
+                <div className="py-6 text-center text-slate-500">No developer API keys created yet for this workspace.</div>
+              ) : (
+                tenantData.apiKeys.map((k) => (
+                  <div key={k.id} className="py-3 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="font-bold text-slate-900">{k.label}</div>
+                      <div className="font-mono text-[11px] text-slate-600 mt-0.5">{k.token}</div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(k.token);
+                          showToast('API key copied to clipboard');
+                        }}
+                        className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 rounded font-semibold flex items-center gap-1"
+                      >
+                        <Copy className="w-3 h-3" /> Copy
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateTenantData((c) => ({ ...c, apiKeys: c.apiKeys.filter((x) => x.id !== k.id) }))}
+                        className="px-2.5 py-1 bg-rose-50 text-rose-600 hover:bg-rose-100 rounded font-semibold"
+                      >
+                        Revoke
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'tenants' && isSuperAdmin && (
           <div className="bg-white p-6 rounded-xl border border-slate-200 space-y-4">
             <div className="flex items-center justify-between">
               <div>
-                <h2 className="font-bold text-base">White-Label SaaS Reseller Workspaces</h2>
-                <p className="text-xs text-slate-500">Manage external companies onboarded onto your ZenovaBiz Studio platform.</p>
+                <h2 className="font-bold text-base">White-Label SaaS Client Workspaces & Subscription Plans</h2>
+                <p className="text-xs text-slate-500">Manage client subscription tiers (Free Trial, Starter ₦5k, Growth ₦12.5k, Enterprise ₦25k).</p>
               </div>
               <button onClick={() => setShowNewTenantModal(true)} className="px-3.5 py-2 bg-indigo-600 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5">
-                <Plus className="w-3.5 h-3.5" /> Onboard New Company
+                <Plus className="w-3.5 h-3.5" /> Provision Client Workspace
               </button>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {tenants.map((t) => (
                 <div key={t.id} className={`p-4 rounded-xl border ${t.id === activeTenant.id ? 'border-indigo-500 bg-indigo-50/30' : 'border-slate-200'}`}>
-                  <div className="flex justify-between items-start">
+                  <div className="flex justify-between items-start gap-2">
                     <div>
                       <div className="font-bold text-sm text-slate-900">{t.legalName}</div>
-                      <div className="text-xs text-slate-500">{t.rcNumber || 'No RC'} • {t.email}</div>
+                      <div className="text-xs text-slate-500">Login Email: {t.ownerEmail || t.email} • {t.rcNumber || 'No RC'}</div>
                     </div>
-                    <span className="px-2 py-0.5 text-[11px] font-semibold bg-emerald-100 text-emerald-700 rounded">{t.planTier}</span>
+                    <select
+                      value={t.planTier}
+                      onChange={(e) => setTenants((ts) => ts.map((x) => (x.id === t.id ? { ...x, planTier: e.target.value } : x)))}
+                      className="text-[11px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 rounded px-2 py-1"
+                    >
+                      {Object.keys(PLAN_LIMITS).map((tier) => (
+                        <option key={tier} value={tier}>{tier}</option>
+                      ))}
+                    </select>
                   </div>
                   <div className="mt-3 flex justify-end">
                     <button
                       onClick={() => setActiveTenantId(t.id)}
                       className="text-xs font-semibold text-indigo-600 hover:underline"
                     >
-                      {t.id === activeTenant.id ? 'Currently Active Workspace' : 'Switch Into Workspace →'}
+                      {t.id === activeTenant.id ? 'Currently Active Workspace' : 'Inspect Workspace →'}
                     </button>
                   </div>
                 </div>
@@ -1700,7 +2239,7 @@ export default function App() {
 
         {activeTab === 'settings' && (
           <div className="max-w-2xl bg-white p-6 rounded-xl border border-slate-200 space-y-4 text-xs">
-            <h2 className="font-bold text-base">Company Identity, Bank, Logo & Stamp Settings</h2>
+            <h2 className="font-bold text-base">Company Identity, Corporate Bank Account, Logo & Stamp</h2>
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="font-medium text-slate-600 block mb-1">Official Legal Name</label>
@@ -1735,35 +2274,49 @@ export default function App() {
                 />
               </div>
               <div>
-                <label className="font-medium text-slate-600 block mb-1">Bank Name</label>
+                <label className="font-medium text-slate-600 block mb-1">Corporate Bank Name</label>
                 <input
                   value={activeTenant.bankName}
                   onChange={(e) => setTenants((ts) => ts.map((t) => (t.id === activeTenant.id ? { ...t, bankName: e.target.value } : t)))}
+                  placeholder="e.g. Zenith Bank / GTBank"
                   className="w-full border border-slate-300 rounded-lg px-3 py-2"
                 />
               </div>
               <div>
-                <label className="font-medium text-slate-600 block mb-1">Account Number</label>
+                <label className="font-medium text-slate-600 block mb-1">Corporate Account Number</label>
                 <input
                   value={activeTenant.accountNumber}
                   onChange={(e) => setTenants((ts) => ts.map((t) => (t.id === activeTenant.id ? { ...t, accountNumber: e.target.value } : t)))}
+                  placeholder="10-digit NUBAN"
                   className="w-full border border-slate-300 rounded-lg px-3 py-2"
                 />
               </div>
               <div className="col-span-2">
-                <label className="font-medium text-slate-600 block mb-1">Diagonal Document Watermark Text</label>
+                <label className="font-medium text-slate-600 block mb-1">Corporate Account Name</label>
                 <input
-                  value={activeTenant.watermarkText}
-                  onChange={(e) => setTenants((ts) => ts.map((t) => (t.id === activeTenant.id ? { ...t, watermarkText: e.target.value } : t)))}
+                  value={activeTenant.accountName}
+                  onChange={(e) => setTenants((ts) => ts.map((t) => (t.id === activeTenant.id ? { ...t, accountName: e.target.value } : t)))}
+                  placeholder="KRISHNYANSH ZENOVA PEAKS LTD"
                   className="w-full border border-slate-300 rounded-lg px-3 py-2"
                 />
+              </div>
+              <div className="col-span-2 flex items-center gap-2 pt-1">
+                <input
+                  id="wm-toggle"
+                  type="checkbox"
+                  checked={activeTenant.watermarkEnabled}
+                  onChange={(e) => setTenants((ts) => ts.map((t) => (t.id === activeTenant.id ? { ...t, watermarkEnabled: e.target.checked } : t)))}
+                />
+                <label htmlFor="wm-toggle" className="font-medium text-slate-700">
+                  Show Logo Watermark in Background of Invoices, Quotes & Business Plans
+                </label>
               </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-slate-200">
               <div className="p-3.5 rounded-xl border border-dashed border-slate-300 bg-slate-50 space-y-2">
                 <label className="font-semibold text-slate-700 flex items-center gap-1.5">
-                  <Upload className="w-3.5 h-3.5 text-indigo-600" /> Company Logo (logo.png)
+                  <Upload className="w-3.5 h-3.5 text-indigo-600" /> Company Logo & Watermark (logo.png)
                 </label>
                 {activeTenant.logoUrl && (
                   <div className="flex items-center justify-between bg-white p-2 rounded border border-slate-200">
@@ -1810,7 +2363,7 @@ export default function App() {
               </div>
             </div>
 
-            <button onClick={() => showToast('Company profile, logo & stamp saved')} className="px-4 py-2 bg-indigo-600 text-white rounded-lg font-semibold">
+            <button onClick={() => showToast('Company profile, corporate bank details, logo watermark & stamp saved')} className="px-4 py-2 bg-indigo-600 text-white rounded-lg font-semibold">
               Save Company Settings
             </button>
           </div>
@@ -1851,15 +2404,16 @@ export default function App() {
       {showNewTenantModal && (
         <div className="fixed inset-0 bg-slate-900/60 flex items-center justify-center p-4 z-50">
           <form onSubmit={handleCreateTenant} className="bg-white rounded-xl max-w-md w-full p-6 space-y-3 text-xs">
-            <h3 className="font-bold text-base">Provision White-Label SaaS Company</h3>
-            <input required placeholder="Company Legal Name *" value={newTenantForm.legalName} onChange={(e) => setNewTenantForm({ ...newTenantForm, legalName: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2" />
+            <h3 className="font-bold text-base">Provision White-Label SaaS Client Workspace</h3>
+            <input required placeholder="Client Company Legal Name *" value={newTenantForm.legalName} onChange={(e) => setNewTenantForm({ ...newTenantForm, legalName: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2" />
             <input placeholder="Trading Name" value={newTenantForm.tradingName} onChange={(e) => setNewTenantForm({ ...newTenantForm, tradingName: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2" />
             <input placeholder="RC / Registration Number" value={newTenantForm.rcNumber} onChange={(e) => setNewTenantForm({ ...newTenantForm, rcNumber: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2" />
-            <input required type="email" placeholder="Admin Email *" value={newTenantForm.email} onChange={(e) => setNewTenantForm({ ...newTenantForm, email: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2" />
+            <input required type="email" placeholder="Client Login Email *" value={newTenantForm.email} onChange={(e) => setNewTenantForm({ ...newTenantForm, email: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2" />
             <select value={newTenantForm.planTier} onChange={(e) => setNewTenantForm({ ...newTenantForm, planTier: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2">
-              <option value="Starter">Starter SaaS Plan</option>
-              <option value="Growth">Growth SaaS Plan</option>
-              <option value="Enterprise">Enterprise SaaS Plan</option>
+              <option value="Free Trial">Free Trial (5 Invoices, 1 AI Plan)</option>
+              <option value="Starter">Starter Plan (₦5,000/mo)</option>
+              <option value="Growth">Growth Plan (₦12,500/mo)</option>
+              <option value="Enterprise">Enterprise Plan (₦25,000/mo)</option>
             </select>
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setShowNewTenantModal(false)} className="px-3 py-2 border border-slate-300 rounded-lg">Cancel</button>
