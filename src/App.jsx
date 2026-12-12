@@ -783,9 +783,9 @@ export default function App() {
         <div className="max-w-md w-full bg-white rounded-2xl shadow-2xl overflow-hidden">
           <div className="bg-slate-900 p-6 text-white border-b border-slate-800">
             <div className="flex items-center gap-3">
-              <img src="/logo.png" alt="ZenovaBiz Studio" className="w-11 h-11 rounded-xl bg-white p-1 object-contain" onError={(e) => { e.currentTarget.style.display = 'none'; }} />
+              <img src="/logo.png" alt="ZenBiz Studio" className="w-11 h-11 rounded-xl bg-white p-1 object-contain" onError={(e) => { e.currentTarget.style.display = 'none'; }} />
               <div>
-                <h1 className="text-lg font-black tracking-tight">ZenovaBiz Studio</h1>
+                <h1 className="text-lg font-black tracking-tight">ZenBiz Studio</h1>
                 <p className="text-xs text-indigo-400 font-medium">Enterprise SaaS • Invoices • AI Plans • ERP • ERM</p>
               </div>
             </div>
