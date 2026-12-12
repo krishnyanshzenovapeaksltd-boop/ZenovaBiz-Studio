@@ -4,7 +4,7 @@ import {
   LayoutDashboard, FileText, Users, Settings, Plus, Trash2,
   Printer, Sparkles, CheckCircle2, Cloud, HardDrive,
   RefreshCw, Package, Layers, FileCheck2, ShieldAlert,
-  ArrowRight, ChevronRight
+  ArrowRight, ChevronRight, Upload
 } from 'lucide-react';
 
 const CURRENCIES = {
@@ -36,6 +36,8 @@ const DEFAULT_PRIMARY_TENANT = {
   vatRate: 7.5,
   watermarkText: 'KRISHNYANSH ZENOVA PEAKS LTD',
   watermarkEnabled: true,
+  logoUrl: '/logo.png',
+  stampUrl: '/stamp.png',
   planTier: 'Enterprise (Parent)',
   subscriptionStatus: 'Active',
 };
@@ -76,7 +78,14 @@ export default function App() {
   const [tenants, setTenants] = useState(() => {
     try {
       const saved = JSON.parse(localStorage.getItem('zbs_prod_tenants'));
-      return saved?.length ? saved : [DEFAULT_PRIMARY_TENANT];
+      if (saved?.length) {
+        return saved.map((t) =>
+          t.id === DEFAULT_PRIMARY_TENANT.id
+            ? { ...t, logoUrl: t.logoUrl || '/logo.png', stampUrl: t.stampUrl || '/stamp.png' }
+            : t
+        );
+      }
+      return [DEFAULT_PRIMARY_TENANT];
     } catch {
       return [DEFAULT_PRIMARY_TENANT];
     }
@@ -161,6 +170,23 @@ export default function App() {
   const showToast = (msg, type = 'success') => {
     setToast({ msg, type });
     setTimeout(() => setToast(null), 3500);
+  };
+
+  const handleBrandImageUpload = (field, file) => {
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) {
+      showToast('Please upload an image smaller than 2 MB.', 'error');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = reader.result;
+      setTenants((ts) =>
+        ts.map((t) => (t.id === activeTenant.id ? { ...t, [field]: dataUrl } : t))
+      );
+      showToast(field === 'logoUrl' ? 'Company logo updated' : 'Official stamp updated');
+    };
+    reader.readAsDataURL(file);
   };
 
   const nextQuoteNum = `QT-${new Date().getFullYear()}-${String(tenantData.quotes.length + 1).padStart(3, '0')}`;
@@ -276,6 +302,8 @@ export default function App() {
       vatRate: 7.5,
       watermarkText: newTenantForm.legalName.toUpperCase(),
       watermarkEnabled: true,
+      logoUrl: '',
+      stampUrl: '',
       planTier: newTenantForm.planTier,
       subscriptionStatus: 'Active',
     };
@@ -524,7 +552,11 @@ export default function App() {
       <aside className="w-64 bg-slate-950 text-slate-200 flex flex-col shrink-0 border-r border-slate-800">
         <div className="p-5 border-b border-slate-800">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-lg bg-indigo-600 flex items-center justify-center font-bold text-white">Z</div>
+            {activeTenant.logoUrl ? (
+              <img src={activeTenant.logoUrl} alt="Logo" className="w-9 h-9 rounded-lg bg-white p-1 object-contain shrink-0" />
+            ) : (
+              <div className="w-9 h-9 rounded-lg bg-indigo-600 flex items-center justify-center font-bold text-white shrink-0">Z</div>
+            )}
             <div>
               <div className="font-bold text-white text-sm tracking-tight">ZenovaBiz Studio</div>
               <div className="text-[11px] text-indigo-400 font-medium">Multi-Tenant SaaS • ERP • ERM</div>
@@ -602,19 +634,28 @@ export default function App() {
 
       <main className="flex-1 overflow-y-auto p-6 lg:p-8">
         <div className="flex flex-wrap items-center justify-between gap-4 pb-6 mb-6 border-b border-slate-200">
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-xl font-bold text-slate-900">{activeTenant.legalName}</h1>
-              {activeTenant.rcNumber && (
-                <span className="px-2 py-0.5 text-[11px] font-semibold bg-slate-200 text-slate-700 rounded">
-                  {activeTenant.rcNumber}
-                </span>
-              )}
+          <div className="flex items-center gap-3.5">
+            {activeTenant.logoUrl && (
+              <img
+                src={activeTenant.logoUrl}
+                alt={activeTenant.legalName}
+                className="h-12 w-auto object-contain rounded-lg border border-slate-200 bg-white p-1"
+              />
+            )}
+            <div>
+              <div className="flex items-center gap-2">
+                <h1 className="text-xl font-bold text-slate-900">{activeTenant.legalName}</h1>
+                {activeTenant.rcNumber && (
+                  <span className="px-2 py-0.5 text-[11px] font-semibold bg-slate-200 text-slate-700 rounded">
+                    {activeTenant.rcNumber}
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {activeTenant.tradingName ? `Trading as ${activeTenant.tradingName} • ` : ''}
+                {activeTenant.address || 'Configure company address in Settings'}
+              </p>
             </div>
-            <p className="text-xs text-slate-500 mt-0.5">
-              {activeTenant.tradingName ? `Trading as ${activeTenant.tradingName} • ` : ''}
-              {activeTenant.address || 'Configure company address in Settings'}
-            </p>
           </div>
           <div className="flex items-center gap-2">
             {supabase && (
@@ -892,6 +933,13 @@ export default function App() {
               )}
               <div className="flex justify-between items-start border-b border-slate-200 pb-5">
                 <div>
+                  {activeTenant.logoUrl && (
+                    <img
+                      src={activeTenant.logoUrl}
+                      alt={activeTenant.legalName}
+                      className="h-14 w-auto object-contain mb-2"
+                    />
+                  )}
                   <div className="text-lg font-black text-slate-900">{activeTenant.legalName}</div>
                   {activeTenant.rcNumber && <div className="text-xs text-slate-500">{activeTenant.rcNumber}</div>}
                   <div className="text-xs text-slate-500">{activeTenant.address}</div>
@@ -950,6 +998,21 @@ export default function App() {
                   </div>
                 </div>
               </div>
+
+              {activeTenant.stampUrl && (
+                <div className="mt-8 flex justify-end">
+                  <div className="text-center">
+                    <img
+                      src={activeTenant.stampUrl}
+                      alt="Authorized Stamp"
+                      className="h-20 w-auto object-contain mx-auto"
+                    />
+                    <div className="text-[11px] font-semibold text-slate-600 border-t border-slate-300 pt-1 mt-1">
+                      Authorized Signatory • {activeTenant.legalName}
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -1109,6 +1172,13 @@ export default function App() {
               )}
               <div className="flex justify-between items-start border-b border-slate-200 pb-5">
                 <div>
+                  {activeTenant.logoUrl && (
+                    <img
+                      src={activeTenant.logoUrl}
+                      alt={activeTenant.legalName}
+                      className="h-14 w-auto object-contain mb-2"
+                    />
+                  )}
                   <div className="text-lg font-black text-slate-900">{activeTenant.legalName}</div>
                   {activeTenant.rcNumber && <div className="text-xs text-slate-500">{activeTenant.rcNumber} {activeTenant.tin ? `• TIN: ${activeTenant.tin}` : ''}</div>}
                   <div className="text-xs text-slate-500">{activeTenant.address}</div>
@@ -1177,6 +1247,21 @@ export default function App() {
                   </div>
                 </div>
               </div>
+
+              {activeTenant.stampUrl && (
+                <div className="mt-8 flex justify-end">
+                  <div className="text-center">
+                    <img
+                      src={activeTenant.stampUrl}
+                      alt="Authorized Stamp"
+                      className="h-20 w-auto object-contain mx-auto"
+                    />
+                    <div className="text-[11px] font-semibold text-slate-600 border-t border-slate-300 pt-1 mt-1">
+                      Authorized Signatory • {activeTenant.legalName}
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -1234,6 +1319,13 @@ export default function App() {
                   )}
                   <div className="flex items-center justify-between border-b border-slate-200 pb-4">
                     <div>
+                      {activeTenant.logoUrl && (
+                        <img
+                          src={activeTenant.logoUrl}
+                          alt={activeTenant.legalName}
+                          className="h-12 w-auto object-contain mb-2"
+                        />
+                      )}
                       <div className="text-[11px] font-bold uppercase text-indigo-600">Prepared by {activeTenant.legalName}</div>
                       <h2 className="text-2xl font-black text-slate-900 mt-0.5">{activePlan.businessName}</h2>
                       <div className="text-xs text-slate-500">{activePlan.industry} • {activePlan.location}</div>
@@ -1608,7 +1700,7 @@ export default function App() {
 
         {activeTab === 'settings' && (
           <div className="max-w-2xl bg-white p-6 rounded-xl border border-slate-200 space-y-4 text-xs">
-            <h2 className="font-bold text-base">Company Identity, Bank & Watermark Settings</h2>
+            <h2 className="font-bold text-base">Company Identity, Bank, Logo & Stamp Settings</h2>
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="font-medium text-slate-600 block mb-1">Official Legal Name</label>
@@ -1667,7 +1759,58 @@ export default function App() {
                 />
               </div>
             </div>
-            <button onClick={() => showToast('Company profile saved')} className="px-4 py-2 bg-indigo-600 text-white rounded-lg font-semibold">
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-slate-200">
+              <div className="p-3.5 rounded-xl border border-dashed border-slate-300 bg-slate-50 space-y-2">
+                <label className="font-semibold text-slate-700 flex items-center gap-1.5">
+                  <Upload className="w-3.5 h-3.5 text-indigo-600" /> Company Logo (logo.png)
+                </label>
+                {activeTenant.logoUrl && (
+                  <div className="flex items-center justify-between bg-white p-2 rounded border border-slate-200">
+                    <img src={activeTenant.logoUrl} alt="Company Logo" className="h-12 w-auto object-contain" />
+                    <button
+                      type="button"
+                      onClick={() => setTenants((ts) => ts.map((t) => (t.id === activeTenant.id ? { ...t, logoUrl: '' } : t)))}
+                      className="text-rose-600 text-[11px] font-semibold"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                )}
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={(e) => handleBrandImageUpload('logoUrl', e.target.files?.[0])}
+                  className="w-full text-[11px] text-slate-600"
+                />
+              </div>
+
+              <div className="p-3.5 rounded-xl border border-dashed border-slate-300 bg-slate-50 space-y-2">
+                <label className="font-semibold text-slate-700 flex items-center gap-1.5">
+                  <Upload className="w-3.5 h-3.5 text-indigo-600" /> Official Company Stamp (stamp.png)
+                </label>
+                {activeTenant.stampUrl && (
+                  <div className="flex items-center justify-between bg-white p-2 rounded border border-slate-200">
+                    <img src={activeTenant.stampUrl} alt="Company Stamp" className="h-14 w-auto object-contain" />
+                    <button
+                      type="button"
+                      onClick={() => setTenants((ts) => ts.map((t) => (t.id === activeTenant.id ? { ...t, stampUrl: '' } : t)))}
+                      className="text-rose-600 text-[11px] font-semibold"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                )}
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={(e) => handleBrandImageUpload('stampUrl', e.target.files?.[0])}
+                  className="w-full text-[11px] text-slate-600"
+                />
+              </div>
+            </div>
+
+            <button onClick={() => showToast('Company profile, logo & stamp saved')} className="px-4 py-2 bg-indigo-600 text-white rounded-lg font-semibold">
               Save Company Settings
             </button>
           </div>
@@ -1683,8 +1826,8 @@ export default function App() {
               <input value={sbConfig.url} onChange={(e) => setSbConfig({ ...sbConfig, url: e.target.value })} placeholder="https://xxxx.supabase.co" className="w-full border border-slate-300 rounded-lg px-3 py-2" />
             </div>
             <div>
-              <label className="font-medium text-slate-600 block mb-1">Supabase Anon Key</label>
-              <input value={sbConfig.anonKey} onChange={(e) => setSbConfig({ ...sbConfig, anonKey: e.target.value })} placeholder="eyJhbGci..." className="w-full border border-slate-300 rounded-lg px-3 py-2" />
+              <label className="font-medium text-slate-600 block mb-1">Supabase Publishable Key</label>
+              <input value={sbConfig.anonKey} onChange={(e) => setSbConfig({ ...sbConfig, anonKey: e.target.value })} placeholder="sb_publishable_..." className="w-full border border-slate-300 rounded-lg px-3 py-2" />
             </div>
             <div className="flex justify-end gap-2">
               <button onClick={() => setShowCloudModal(false)} className="px-3 py-2 border border-slate-300 rounded-lg">Cancel</button>
