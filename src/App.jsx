@@ -904,7 +904,7 @@ export default function App() {
               <div className="w-9 h-9 rounded-lg bg-indigo-600 flex items-center justify-center font-bold text-white shrink-0">Z</div>
             )}
             <div>
-              <div className="font-bold text-white text-sm tracking-tight">ZenovaBiz Studio</div>
+              <div className="font-bold text-white text-sm tracking-tight">ZenBiz Studio</div>
               <div className="text-[11px] text-indigo-400 font-medium">{isSuperAdmin ? 'Super Admin Portal' : activeTenant.planTier}</div>
             </div>
           </div>
