@@ -326,7 +326,7 @@ export default function App() {
             const sessionUser = { id: data.user.id, email: cleanEmail };
             setAuthUser(sessionUser);
             localStorage.setItem('zbs_auth_session', JSON.stringify(sessionUser));
-            showToast('Signed in to ZenovaBiz Studio');
+            showToast('Signed in to ZenBiz Studio');
           }
         }
       } else {
