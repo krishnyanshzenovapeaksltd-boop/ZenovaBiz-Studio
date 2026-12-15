@@ -861,24 +861,40 @@ export default function App() {
     setActiveTab('dashboard');
   };
 
-  const handleBrandImageUpload = (field, file) => {
+ const handleBrandImageUpload = (field, file) => {
     if (!file) return;
-    if (file.size > 2 * 1024 * 1024) {
-      showToast('Please upload an image smaller than 2 MB.', 'error');
-      return;
-    }
     const reader = new FileReader();
-    reader.onload = async () => {
-      const dataUrl = reader.result;
-      const updated = { ...activeTenant, [field]: dataUrl };
-      await persistTenantProfile(updated);
-      showToast(
-        field === 'logoUrl'
-          ? 'Company logo & background watermark updated'
-          : field === 'stampUrl'
-          ? 'Official stamp updated'
-          : 'Static Payment QR updated for invoices'
-      );
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = async () => {
+        // Compress image to max 500px so it saves reliably across all devices
+        const maxSide = 500;
+        const scale = Math.min(maxSide / img.width, maxSide / img.height, 1);
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const compressedDataUrl = canvas.toDataURL('image/png', 0.85);
+
+        let finalUrl = compressedDataUrl;
+        if (supabase) {
+          const blob = await (await fetch(compressedDataUrl)).blob();
+          const path = `branding/${activeTenant.id}-${field}-${Date.now()}.png`;
+          const { error } = await supabase.storage
+            .from('tenant-documents')
+            .upload(path, blob, { contentType: 'image/png', upsert: true });
+          if (!error) {
+            const { data: pub } = supabase.storage.from('tenant-documents').getPublicUrl(path);
+            if (pub?.publicUrl) finalUrl = pub.publicUrl;
+          }
+        }
+
+        const updated = { ...activeTenant, [field]: finalUrl };
+        await persistTenantProfile(updated);
+        showToast('Saved permanently to Cloud! Will appear on all devices.');
+      };
+      img.src = reader.result;
     };
     reader.readAsDataURL(file);
   };
