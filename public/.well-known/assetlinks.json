@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "com.krishnyanshzenovapeaks.bizstudio.twa",
+        "sha256_cert_fingerprints": ["5F:8C:44:0C:60:DD:7B:AF:17:AA:B5:B3:4F:4B:8C:DB:E0:69:E8:6B:B5:2C:1E:66:59:60:F3:03:A2:C3:7C:01"]
+      }
+    }]
