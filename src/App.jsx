@@ -1,10 +1,12 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createClient } from '@supabase/supabase-js';
 import {
   LayoutDashboard, FileText, Users, Settings, Plus, Trash2,
   Printer, Sparkles, CheckCircle2, Cloud, HardDrive,
-  RefreshCw, Package, Layers, FileCheck2, ShieldAlert,
-  ArrowRight, ChevronRight, Upload, Lock, LogOut, Building2, Key, Copy, MailCheck
+  Package, Layers, FileCheck2, ShieldAlert,
+  ArrowRight, ChevronRight, Upload, Lock, LogOut, Building2, Key, Copy, MailCheck,
+  FolderOpen, Share2, RotateCw, Stamp, Type, Download, ExternalLink,
+  ScanLine, Truck, Sun, Moon, Palette, BellRing, FileSpreadsheet, Crown, CreditCard, QrCode
 } from 'lucide-react';
 
 const CURRENCIES = {
@@ -14,12 +16,111 @@ const CURRENCIES = {
   EUR: { symbol: '€', label: 'EUR (€)' },
 };
 
+const FALLBACK_USD_TO_NGN = 1380; // Fallback only if offline; app fetches live rate daily
+
+const DOC_THEMES = {
+  classic: {
+    id: 'classic',
+    label: 'Classic Corporate',
+    accentText: 'text-indigo-600',
+    headerBg: 'bg-white',
+    headerText: 'text-slate-900',
+    borderAccent: 'border-slate-900',
+  },
+  teal: {
+    id: 'teal',
+    label: 'Modern Teal-Navy',
+    accentText: 'text-teal-700',
+    headerBg: 'bg-slate-900 text-white p-5 rounded-xl',
+    headerText: 'text-white',
+    borderAccent: 'border-teal-600',
+  },
+  gold: {
+    id: 'gold',
+    label: 'Executive Gold',
+    accentText: 'text-amber-700',
+    headerBg: 'bg-amber-50/70 p-5 rounded-xl border border-amber-200',
+    headerText: 'text-slate-900',
+    borderAccent: 'border-amber-600',
+  },
+  minimal: {
+    id: 'minimal',
+    label: 'Minimal Clean',
+    accentText: 'text-slate-700',
+    headerBg: 'bg-white',
+    headerText: 'text-slate-900',
+    borderAccent: 'border-slate-300',
+  },
+};
+
+const ORDER_STAGES = ['Order Placed', 'Processing / Packed', 'Out for Delivery', 'Delivered'];
+
 const PLAN_LIMITS = {
-  'Free Trial': { maxInvoices: 5, maxPlans: 1, erpEnabled: false, ermEnabled: false, apiEnabled: false, label: 'Free Trial (5 Invoices, 1 AI Plan)' },
-  Starter: { maxInvoices: 50, maxPlans: 0, erpEnabled: false, ermEnabled: false, apiEnabled: false, label: 'Starter (₦5,000/mo)' },
-  Growth: { maxInvoices: Infinity, maxPlans: 5, erpEnabled: true, ermEnabled: false, apiEnabled: false, label: 'Growth (₦12,500/mo)' },
-  Enterprise: { maxInvoices: Infinity, maxPlans: Infinity, erpEnabled: true, ermEnabled: true, apiEnabled: true, label: 'Enterprise (₦25,000/mo)' },
-  'Enterprise (Parent)': { maxInvoices: Infinity, maxPlans: Infinity, erpEnabled: true, ermEnabled: true, apiEnabled: true, label: 'Enterprise Parent HQ' },
+  'Free Trial': {
+    monthlyUsd: 0,
+    annualUsd: 0,
+    maxInvoices: 5,
+    maxBookkeepingScans: 5,
+    maxOrders: 5,
+    maxPlans: 1,
+    erpEnabled: false,
+    ermEnabled: false,
+    apiEnabled: false,
+    tagline: 'Try core tools before upgrading',
+    features: ['Up to 5 Invoices & Quotes', '5 AI Receipt Bookkeeping Scans', '5 Live Tracked Orders', '1 AI Business Plan'],
+  },
+  Starter: {
+    monthlyUsd: 20,
+    annualUsd: 192, // $16/mo billed annually (20% discount)
+    maxInvoices: 100,
+    maxBookkeepingScans: 100,
+    maxOrders: 100,
+    maxPlans: 2,
+    erpEnabled: true,
+    ermEnabled: false,
+    apiEnabled: false,
+    tagline: 'For growing businesses & solo founders',
+    features: ['100 Invoices & Quotes / mo', '100 AI Receipt Scans + CSV Export', '100 Real-Time Tracked Orders', '2 AI Business Plans + 2 Bank Accounts'],
+  },
+  Growth: {
+    monthlyUsd: 45,
+    annualUsd: 432, // $36/mo billed annually (20% discount)
+    maxInvoices: Infinity,
+    maxBookkeepingScans: Infinity,
+    maxOrders: Infinity,
+    maxPlans: 10,
+    erpEnabled: true,
+    ermEnabled: false,
+    apiEnabled: false,
+    tagline: 'Unlimited billing, bookkeeping & ERP inventory',
+    features: ['Unlimited Invoices, Quotes & Orders', 'Unlimited AI Receipt Bookkeeping', '10 AI Business Plans / mo', 'Full ERP Inventory + 3 Payment Accounts & QR'],
+  },
+  Enterprise: {
+    monthlyUsd: 85,
+    annualUsd: 816, // $68/mo billed annually (20% discount)
+    maxInvoices: Infinity,
+    maxBookkeepingScans: Infinity,
+    maxOrders: Infinity,
+    maxPlans: Infinity,
+    erpEnabled: true,
+    ermEnabled: true,
+    apiEnabled: true,
+    tagline: 'Full corporate suite with ERM & API access',
+    features: ['Unlimited Everything Across Modules', 'ERM Risk & Statutory Compliance Matrix', 'Developer REST API Keys & Webhooks', 'Priority Support & White-Label Brand Kit'],
+  },
+  'Enterprise (Parent)': {
+    monthlyUsd: 0,
+    annualUsd: 0,
+    maxInvoices: Infinity,
+    maxBookkeepingScans: Infinity,
+    maxOrders: Infinity,
+    maxPlans: Infinity,
+    erpEnabled: true,
+    ermEnabled: true,
+    apiEnabled: true,
+    tagline: 'Super Admin HQ Account',
+    features: ['Full HQ Access'],
+  },
 };
 
 const formatMoney = (amount, currency = 'NGN') => {
@@ -43,6 +144,15 @@ const DEFAULT_PRIMARY_TENANT = {
   bankName: '',
   accountName: 'KRISHNYANSH ZENOVA PEAKS LTD',
   accountNumber: '',
+  intlAccountLabel: 'International / Flutterwave / Paystack Account',
+  intlBankOrProvider: '',
+  intlAccountName: 'KRISHNYANSH ZENOVA PEAKS LTD',
+  intlAccountNumberOrLink: '',
+  extraAccountLabel: 'Additional Settlement Account',
+  extraBankName: '',
+  extraAccountName: '',
+  extraAccountNumber: '',
+  paymentQrUrl: '',
   defaultCurrency: 'NGN',
   vatRate: 7.5,
   watermarkText: 'KRISHNYANSH ZENOVA PEAKS LTD',
@@ -50,6 +160,7 @@ const DEFAULT_PRIMARY_TENANT = {
   logoUrl: '/logo.png',
   stampUrl: '/stamp.png',
   planTier: 'Enterprise (Parent)',
+  billingCycle: 'Annual',
   subscriptionStatus: 'Active',
 };
 
@@ -69,6 +180,15 @@ const createBlankClientTenant = (email, companyName = '', rcNumber = '') => {
     bankName: '',
     accountName: legal,
     accountNumber: '',
+    intlAccountLabel: 'International / Domiciliary / Payment Account',
+    intlBankOrProvider: '',
+    intlAccountName: legal,
+    intlAccountNumberOrLink: '',
+    extraAccountLabel: 'Additional Account',
+    extraBankName: '',
+    extraAccountName: '',
+    extraAccountNumber: '',
+    paymentQrUrl: '',
     defaultCurrency: 'NGN',
     vatRate: 7.5,
     watermarkText: legal,
@@ -76,6 +196,7 @@ const createBlankClientTenant = (email, companyName = '', rcNumber = '') => {
     logoUrl: '',
     stampUrl: '',
     planTier: 'Free Trial',
+    billingCycle: 'Monthly',
     subscriptionStatus: 'Active',
   };
 };
@@ -87,12 +208,20 @@ const emptyTenantScopedData = () => ({
   invoices: [],
   plans: [],
   expenses: [],
+  incomeEntries: [],
+  orders: [],
   risks: [],
   compliance: [],
   apiKeys: [],
+  documents: [],
 });
 
 export default function App() {
+  const [darkMode, setDarkMode] = useState(() => localStorage.getItem('zbs_ui_dark') === 'true');
+  useEffect(() => {
+    localStorage.setItem('zbs_ui_dark', String(darkMode));
+  }, [darkMode]);
+
   const [sbConfig, setSbConfig] = useState(() => {
     try {
       return JSON.parse(localStorage.getItem('zbs_prod_sb_config')) || {
@@ -104,8 +233,81 @@ export default function App() {
       return { url: '', anonKey: '', connected: false };
     }
   });
+
+  // HQ SaaS Subscription Payment Keys (Paystack & Flutterwave Public Keys + Permanent Payment Links)
+  const [hqPaymentCfg, setHqPaymentCfg] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem('zbs_hq_payment_cfg')) || {
+        paystackPublicKey: import.meta.env?.VITE_PAYSTACK_PUBLIC_KEY || '',
+        flutterwavePublicKey: import.meta.env?.VITE_FLUTTERWAVE_PUBLIC_KEY || '',
+        paystackStarterLink: '',
+        paystackGrowthLink: '',
+        paystackEnterpriseLink: '',
+        flutterwaveLink: '',
+      };
+    } catch {
+      return {
+        paystackPublicKey: '',
+        flutterwavePublicKey: '',
+        paystackStarterLink: '',
+        paystackGrowthLink: '',
+        paystackEnterpriseLink: '',
+        flutterwaveLink: '',
+      };
+    }
+  });
+
+  // Live Daily USD -> NGN Exchange Rate Fetcher
+  const [liveUsdToNgn, setLiveUsdToNgn] = useState(() => {
+    const cached = Number(localStorage.getItem('zbs_live_usd_ngn'));
+    return cached > 0 ? cached : FALLBACK_USD_TO_NGN;
+  });
+  const [fxUpdatedAt, setFxUpdatedAt] = useState(() => localStorage.getItem('zbs_live_usd_ngn_time') || 'Live');
+
+  useEffect(() => {
+    let active = true;
+    const fetchTodayUsdNgn = async () => {
+      try {
+        const res = await fetch('https://open.er-api.com/v6/latest/USD');
+        const data = await res.json();
+        const rate = Number(data?.rates?.NGN);
+        if (active && rate > 0) {
+          const rounded = Math.round(rate * 100) / 100;
+          setLiveUsdToNgn(rounded);
+          const stamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+          setFxUpdatedAt(`Today ${stamp}`);
+          localStorage.setItem('zbs_live_usd_ngn', String(rounded));
+          localStorage.setItem('zbs_live_usd_ngn_time', `Today ${stamp}`);
+        }
+      } catch {
+        // Keeps last cached live rate if offline
+      }
+    };
+    fetchTodayUsdNgn();
+    return () => { active = false; };
+  }, []);
+
+  const [aiVisionKey, setAiVisionKey] = useState(() => localStorage.getItem('zbs_gemini_api_key') || import.meta.env?.VITE_GEMINI_API_KEY || '');
+
+  const [driveConfig, setDriveConfig] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem('zbs_google_drive_cfg')) || {
+        apiKey: import.meta.env?.VITE_GOOGLE_API_KEY || '',
+        clientId: import.meta.env?.VITE_GOOGLE_CLIENT_ID || '',
+      };
+    } catch {
+      return { apiKey: '', clientId: '' };
+    }
+  });
+
   const [showCloudModal, setShowCloudModal] = useState(false);
-  const [syncing, setSyncing] = useState(false);
+  const [upgradeModal, setUpgradeModal] = useState({
+    open: false,
+    reason: '',
+    billingCycle: 'Annual',
+    selectedTier: 'Starter',
+    gateway: 'Paystack',
+  });
 
   const supabase = useMemo(() => {
     if (sbConfig.connected && sbConfig.url && sbConfig.anonKey) {
@@ -121,7 +323,7 @@ export default function App() {
       return null;
     }
   });
-  const [authMode, setAuthMode] = useState('login'); // 'login' | 'signup' | 'verify_otp'
+  const [authMode, setAuthMode] = useState('login');
   const [authLoading, setAuthLoading] = useState(false);
   const [otpCode, setOtpCode] = useState('');
   const [pendingSignupMeta, setPendingSignupMeta] = useState(null);
@@ -145,7 +347,7 @@ export default function App() {
   const [activeTenantId, setActiveTenantId] = useState(() => localStorage.getItem('zbs_prod_active_tenant') || '');
   const [showNewTenantModal, setShowNewTenantModal] = useState(false);
   const [newTenantForm, setNewTenantForm] = useState({
-    legalName: '', tradingName: '', rcNumber: '', email: '', address: '', defaultCurrency: 'NGN', planTier: 'Growth',
+    legalName: '', tradingName: '', rcNumber: '', email: '', address: '', defaultCurrency: 'NGN', planTier: 'Starter',
   });
 
   const [store, setStore] = useState(() => {
@@ -158,7 +360,6 @@ export default function App() {
 
   const isSuperAdmin = authUser?.email?.toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase();
 
-  // STRICT ISOLATION: Non-super-admin users ONLY see their own tenant workspace, NEVER Parent HQ or other companies
   const visibleTenants = useMemo(() => {
     if (!authUser) return [];
     if (isSuperAdmin) return tenants;
@@ -182,11 +383,10 @@ export default function App() {
   }, [visibleTenants, tenants, activeTenantId, authUser, isSuperAdmin]);
 
   const activeLimits = useMemo(
-    () => PLAN_LIMITS[activeTenant.planTier] || PLAN_LIMITS.Enterprise,
+    () => PLAN_LIMITS[activeTenant.planTier] || PLAN_LIMITS['Free Trial'],
     [activeTenant.planTier]
   );
 
-  // Scoped strictly by activeTenant.id — brand new client gets completely empty arrays
   const tenantData = useMemo(
     () => ({ ...emptyTenantScopedData(), ...(store[activeTenant.id] || {}) }),
     [store, activeTenant.id]
@@ -207,7 +407,6 @@ export default function App() {
     localStorage.setItem('zbs_prod_store', JSON.stringify(store));
   }, [tenants, activeTenantId, store]);
 
-  // Ensure logged-in user always has their isolated tenant record initialized
   const ensureUserTenantInitialized = async (userEmail, companyName = '', rcNumber = '') => {
     const cleanEmail = userEmail.trim().toLowerCase();
     if (cleanEmail === SUPER_ADMIN_EMAIL.toLowerCase()) {
@@ -251,10 +450,8 @@ export default function App() {
 
   const syncFromSupabase = async () => {
     if (!supabase || !authUser) return;
-    setSyncing(true);
     try {
       const tid = activeTenant.id;
-      // Load tenant profile from Supabase if stored
       const { data: dbTenants } = await supabase
         .from('tenants')
         .select('*')
@@ -298,7 +495,6 @@ export default function App() {
         supabase.from('erm_compliance').select('*').eq('tenant_id', tid),
       ]);
 
-      // Replace active tenant's data strictly with DB rows for THAT tenant_id only
       setStore((prev) => ({
         ...prev,
         [tid]: {
@@ -320,6 +516,8 @@ export default function App() {
           expenses: (eRes.data || []).map((r) => ({
             id: r.id, expenseDate: r.expense_date, category: r.category, vendor: r.vendor, description: r.description, amount: r.amount,
           })),
+          incomeEntries: prev[tid]?.incomeEntries || [],
+          orders: prev[tid]?.orders || [],
           risks: (rRes.data || []).map((r) => ({
             id: r.id, title: r.title, category: r.category, likelihood: r.likelihood, impact: r.impact, mitigationPlan: r.mitigation_plan, owner: r.owner, status: r.status,
           })),
@@ -327,12 +525,11 @@ export default function App() {
             id: r.id, authority: r.authority, obligation: r.obligation, dueDate: r.due_date, status: r.status,
           })),
           apiKeys: prev[tid]?.apiKeys || [],
+          documents: prev[tid]?.documents || [],
         },
       }));
     } catch (err) {
       console.error('Supabase sync error:', err);
-    } finally {
-      setSyncing(false);
     }
   };
 
@@ -346,10 +543,158 @@ export default function App() {
   const [toast, setToast] = useState(null);
   const showToast = (msg, type = 'success') => {
     setToast({ msg, type });
-    setTimeout(() => setToast(null), 4000);
+    setTimeout(() => setToast(null), 4200);
   };
 
-  // Persist tenant profile changes directly to Supabase so company details never clash across logins/devices
+  const triggerUpgradePrompt = (reasonMessage, suggestedTier = 'Starter') => {
+    setUpgradeModal({
+      open: true,
+      reason: reasonMessage,
+      billingCycle: 'Annual',
+      selectedTier: suggestedTier,
+      gateway: 'Paystack',
+    });
+  };
+
+  const handleCompletePlanUpgrade = async (tierName, billingCycle, paymentReference) => {
+    const updated = {
+      ...activeTenant,
+      planTier: tierName,
+      billingCycle,
+      subscriptionStatus: 'Active',
+      lastPaymentRef: paymentReference,
+    };
+    await persistTenantProfile(updated);
+    setUpgradeModal((prev) => ({ ...prev, open: false }));
+    showToast(`Upgraded to ${tierName} (${billingCycle})! All features unlocked.`);
+  };
+
+  const handleLaunchSubscriptionCheckout = () => {
+    const tierSpec = PLAN_LIMITS[upgradeModal.selectedTier];
+    if (!tierSpec) return;
+    const usdPrice = upgradeModal.billingCycle === 'Annual' ? tierSpec.annualUsd : tierSpec.monthlyUsd;
+    const ngnAmount = Math.round(usdPrice * liveUsdToNgn);
+    const ref = `ZBS-${upgradeModal.selectedTier.toUpperCase()}-${Date.now()}`;
+
+    if (upgradeModal.gateway === 'Paystack') {
+      if (hqPaymentCfg.paystackPublicKey) {
+        const loadPaystack = () =>
+          new Promise((resolve) => {
+            if (window.PaystackPop) return resolve();
+            const s = document.createElement('script');
+            s.src = 'https://js.paystack.co/v1/inline.js';
+            s.onload = resolve;
+            document.body.appendChild(s);
+          });
+        loadPaystack().then(() => {
+          const handler = window.PaystackPop.setup({
+            key: hqPaymentCfg.paystackPublicKey,
+            email: authUser.email,
+            amount: ngnAmount * 100, // in kobo using today's live USD->NGN rate
+            currency: 'NGN',
+            ref,
+            callback: (response) => {
+              handleCompletePlanUpgrade(upgradeModal.selectedTier, upgradeModal.billingCycle, response.reference || ref);
+            },
+            onClose: () => {
+              showToast('Payment window closed.', 'error');
+            },
+          });
+          handler.openIframe();
+        });
+        return;
+      }
+
+      const fallbackLink =
+        upgradeModal.selectedTier === 'Starter'
+          ? hqPaymentCfg.paystackStarterLink
+          : upgradeModal.selectedTier === 'Growth'
+          ? hqPaymentCfg.paystackGrowthLink
+          : hqPaymentCfg.paystackEnterpriseLink;
+
+      if (fallbackLink) {
+        window.open(fallbackLink, '_blank', 'noopener,noreferrer');
+        showToast('Opened Paystack checkout in new tab.');
+        return;
+      }
+    }
+
+    if (upgradeModal.gateway === 'Flutterwave') {
+      if (hqPaymentCfg.flutterwavePublicKey) {
+        const loadFlw = () =>
+          new Promise((resolve) => {
+            if (window.FlutterwaveCheckout) return resolve();
+            const s = document.createElement('script');
+            s.src = 'https://checkout.flutterwave.com/v3.js';
+            s.onload = resolve;
+            document.body.appendChild(s);
+          });
+        loadFlw().then(() => {
+          window.FlutterwaveCheckout({
+            public_key: hqPaymentCfg.flutterwavePublicKey,
+            tx_ref: ref,
+            amount: usdPrice,
+            currency: 'USD',
+            customer: { email: authUser.email, name: activeTenant.legalName },
+            customizations: {
+              title: 'ZenBiz Studio SaaS Subscription',
+              description: `${upgradeModal.selectedTier} Plan (${upgradeModal.billingCycle})`,
+            },
+            callback: (data) => {
+              if (data.status === 'successful' || data.status === 'completed') {
+                handleCompletePlanUpgrade(upgradeModal.selectedTier, upgradeModal.billingCycle, String(data.transaction_id || ref));
+              }
+            },
+          });
+        });
+        return;
+      }
+      if (hqPaymentCfg.flutterwaveLink) {
+        window.open(hqPaymentCfg.flutterwaveLink, '_blank', 'noopener,noreferrer');
+        showToast('Opened Flutterwave checkout in new tab.');
+        return;
+      }
+    }
+
+    showToast('HQ Paystack/Flutterwave Public Key not configured yet. Add keys in HQ Company & Brand Setup.', 'error');
+  };
+
+  const shareDirectlyToWhatsApp = async ({ title, text, fileBlob, fileName, mimeType, publicUrl, phone }) => {
+    try {
+      if (fileBlob && navigator.canShare && navigator.share) {
+        const file = new File([fileBlob], fileName || 'document.png', { type: mimeType || 'image/png' });
+        if (navigator.canShare({ files: [file] })) {
+          await navigator.share({
+            title: title || 'ZenBiz Studio Document',
+            text,
+            files: [file],
+          });
+          showToast('Opened share sheet — select WhatsApp to send!');
+          return;
+        }
+      }
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+    }
+
+    if (fileBlob && fileName) {
+      const url = URL.createObjectURL(fileBlob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    const fullMsg = publicUrl ? `${text}\n\nDocument Link: ${publicUrl}` : text;
+    const cleanPhone = (phone || '').replace(/[^0-9]/g, '');
+    const waUrl = cleanPhone
+      ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(fullMsg)}`
+      : `https://wa.me/?text=${encodeURIComponent(fullMsg)}`;
+    window.open(waUrl, '_blank', 'noopener,noreferrer');
+    showToast(fileBlob ? 'File downloaded & WhatsApp opened!' : 'Opening WhatsApp...');
+  };
+
   const persistTenantProfile = async (updatedTenant) => {
     setTenants((ts) => ts.map((t) => (t.id === updatedTenant.id ? updatedTenant : t)));
     if (supabase) {
@@ -403,7 +748,6 @@ export default function App() {
           return;
         }
 
-        // Enforce verification: if Supabase did not return an active verified session, require email/OTP verification before entering dashboard
         if (!data?.session) {
           setPendingSignupMeta({
             email: cleanEmail,
@@ -416,7 +760,6 @@ export default function App() {
           return;
         }
 
-        // Only if email confirmation is disabled in Supabase project settings
         const tid = await ensureUserTenantInitialized(cleanEmail, authForm.companyName, authForm.rcNumber);
         const freshTenant = createBlankClientTenant(cleanEmail, authForm.companyName, authForm.rcNumber);
         await persistTenantProfile({ ...freshTenant, id: tid });
@@ -529,13 +872,517 @@ export default function App() {
       const dataUrl = reader.result;
       const updated = { ...activeTenant, [field]: dataUrl };
       await persistTenantProfile(updated);
-      showToast(field === 'logoUrl' ? 'Company logo & background watermark updated' : 'Official stamp updated');
+      showToast(
+        field === 'logoUrl'
+          ? 'Company logo & background watermark updated'
+          : field === 'stampUrl'
+          ? 'Official stamp updated'
+          : 'Static Payment QR updated for invoices'
+      );
     };
     reader.readAsDataURL(file);
   };
 
+  // ================= AI SCAN-TO-BOOKKEEPING =================
+  const totalBookkeepingScans = (tenantData.incomeEntries?.length || 0) + (tenantData.expenses?.length || 0);
+  const [scanState, setScanState] = useState({
+    previewUrl: '',
+    mimeType: '',
+    fileName: '',
+    scanning: false,
+    entryType: 'Expense',
+    partyName: '',
+    entryDate: new Date().toISOString().split('T')[0],
+    category: 'Operations',
+    amount: '',
+    vatAmount: '0',
+    notes: '',
+  });
+
+  const handleScanReceiptFile = async (file) => {
+    if (!file) return;
+    if (totalBookkeepingScans >= activeLimits.maxBookkeepingScans) {
+      triggerUpgradePrompt(
+        `You have reached your ${activeLimits.maxBookkeepingScans}-entry AI Bookkeeping limit on the ${activeTenant.planTier} plan. Upgrade to Starter ($20/mo) or Growth ($45/mo) to continue scanning receipts.`,
+        'Starter'
+      );
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const dataUrl = reader.result;
+      const base64Data = dataUrl.split(',')[1];
+      const mimeType = file.type || 'image/jpeg';
+      setScanState((prev) => ({
+        ...prev,
+        previewUrl: dataUrl,
+        mimeType,
+        fileName: file.name,
+        scanning: true,
+      }));
+
+      try {
+        if (aiVisionKey) {
+          const response = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(aiVisionKey)}`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                contents: [
+                  {
+                    parts: [
+                      {
+                        text: 'Extract bookkeeping details from this receipt, invoice, or payment credit slip. Return valid JSON with keys: entryType ("Expense" or "Income"), partyName (vendor or customer name), entryDate (YYYY-MM-DD), category (Operations, Inventory Restock, Sales Revenue, Cloud & Software, Logistics & Fuel, Marketing & Ads, or Payroll & Contractors), amount (numeric total), vatAmount (numeric VAT or 0), notes (short item summary).',
+                      },
+                      { inline_data: { mime_type: mimeType, data: base64Data } },
+                    ],
+                  },
+                ],
+                generationConfig: { responseMimeType: 'application/json' },
+              }),
+            }
+          );
+
+          const json = await response.json();
+          const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text;
+          if (rawText) {
+            const parsed = JSON.parse(rawText);
+            setScanState((prev) => ({
+              ...prev,
+              scanning: false,
+              entryType: parsed.entryType === 'Income' ? 'Income' : 'Expense',
+              partyName: parsed.partyName || file.name.replace(/\.[^/.]+$/, ''),
+              entryDate: parsed.entryDate || prev.entryDate,
+              category: parsed.category || 'Operations',
+              amount: String(parsed.amount || ''),
+              vatAmount: String(parsed.vatAmount || '0'),
+              notes: parsed.notes || `Scanned from ${file.name}`,
+            }));
+            showToast('AI extracted receipt details — review & post to ledger!');
+            return;
+          }
+        }
+
+        const lowerName = file.name.toLowerCase();
+        const isIncomeHint = lowerName.includes('credit') || lowerName.includes('sale') || lowerName.includes('income') || lowerName.includes('deposit');
+        setScanState((prev) => ({
+          ...prev,
+          scanning: false,
+          entryType: isIncomeHint ? 'Income' : 'Expense',
+          partyName: file.name.replace(/\.[^/.]+$/, '').replace(/[_-]/g, ' '),
+          notes: `Attached proof: ${file.name}`,
+        }));
+        showToast('Receipt attached! Confirm amount & post to Bookkeeping.');
+      } catch (err) {
+        console.error('Receipt scan error:', err);
+        setScanState((prev) => ({ ...prev, scanning: false }));
+        showToast('Receipt loaded — verify fields and save entry.');
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handlePostScannedBookkeeping = async (e) => {
+    e.preventDefault();
+    if (totalBookkeepingScans >= activeLimits.maxBookkeepingScans) {
+      triggerUpgradePrompt(
+        `Your ${activeTenant.planTier} bookkeeping limit (${activeLimits.maxBookkeepingScans} entries) is full. Upgrade to Starter ($20/mo) to continue recording income and expenses.`,
+        'Starter'
+      );
+      return;
+    }
+    if (!scanState.partyName || !scanState.amount) {
+      showToast('Enter Party/Vendor name and Amount.', 'error');
+      return;
+    }
+    const amt = Number(scanState.amount) || 0;
+    if (scanState.entryType === 'Income') {
+      const incRecord = {
+        id: `inc-${Date.now()}`,
+        entryDate: scanState.entryDate,
+        category: scanState.category || 'Sales Revenue',
+        customer: scanState.partyName,
+        description: scanState.notes || scanState.fileName || 'Scanned Income Receipt',
+        amount: amt,
+        receiptUrl: scanState.previewUrl,
+      };
+      updateTenantData((curr) => ({ ...curr, incomeEntries: [incRecord, ...(curr.incomeEntries || [])] }));
+      showToast(`Income of ${formatMoney(amt, activeTenant.defaultCurrency)} posted to Profit & Loss!`);
+    } else {
+      const expRecord = {
+        id: `exp-${Date.now()}`,
+        expenseDate: scanState.entryDate,
+        category: scanState.category || 'Operations',
+        vendor: scanState.partyName,
+        description: scanState.notes || scanState.fileName || 'Scanned Expense Receipt',
+        amount: amt,
+        receiptUrl: scanState.previewUrl,
+      };
+      updateTenantData((curr) => ({ ...curr, expenses: [expRecord, ...curr.expenses] }));
+      if (supabase) {
+        await supabase.from('erp_expenses').insert({
+          tenant_id: activeTenant.id,
+          expense_date: expRecord.expenseDate,
+          category: expRecord.category,
+          vendor: expRecord.vendor,
+          description: expRecord.description,
+          amount: expRecord.amount,
+        });
+      }
+      showToast(`Expense of ${formatMoney(amt, activeTenant.defaultCurrency)} posted to Bookkeeping!`);
+    }
+    setScanState({
+      previewUrl: '',
+      mimeType: '',
+      fileName: '',
+      scanning: false,
+      entryType: 'Expense',
+      partyName: '',
+      entryDate: new Date().toISOString().split('T')[0],
+      category: 'Operations',
+      amount: '',
+      vatAmount: '0',
+      notes: '',
+    });
+  };
+
+  const handleExportBookkeepingCsv = () => {
+    const rows = [['Date', 'Type', 'Party / Vendor', 'Category', 'Description', 'Amount']];
+    tenantData.invoices
+      .filter((i) => i.status === 'Paid')
+      .forEach((i) => rows.push([i.issueDate, 'Invoice Income', i.clientCompany, 'Invoiced Sales', i.invoiceNumber, i.totalAmount]));
+    (tenantData.incomeEntries || []).forEach((inc) =>
+      rows.push([inc.entryDate, 'Direct Income', inc.customer, inc.category, inc.description, inc.amount])
+    );
+    tenantData.expenses.forEach((ex) =>
+      rows.push([ex.expenseDate, 'Expense', ex.vendor, ex.category, ex.description || '', -Math.abs(Number(ex.amount || 0))])
+    );
+    const csvContent = rows.map((r) => r.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${activeTenant.legalName.replace(/\s+/g, '_')}_Bookkeeping_Ledger.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('Bookkeeping Ledger exported as CSV!');
+  };
+
+  // ================= REAL-TIME ORDER TRACKING =================
+  const [orderForm, setOrderForm] = useState({
+    orderNumber: `ORD-${new Date().getFullYear()}-${String(tenantData.orders.length + 101)}`,
+    customerName: '',
+    customerPhone: '',
+    deliveryAddress: '',
+    itemSummary: '',
+    totalAmount: '',
+    riderOrCourier: '',
+    status: 'Order Placed',
+  });
+
+  const handleCreateOrder = (e) => {
+    e.preventDefault();
+    if ((tenantData.orders || []).length >= activeLimits.maxOrders) {
+      triggerUpgradePrompt(
+        `You have reached the ${activeLimits.maxOrders}-order limit on ${activeTenant.planTier}. Upgrade to Starter ($20/mo) or Growth ($45/mo) to track more customer orders.`,
+        'Starter'
+      );
+      return;
+    }
+    if (!orderForm.customerName || !orderForm.itemSummary) return;
+    const newOrder = {
+      id: `ord-${Date.now()}`,
+      ...orderForm,
+      totalAmount: Number(orderForm.totalAmount) || 0,
+      updatedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      createdDate: new Date().toISOString().split('T')[0],
+    };
+    updateTenantData((curr) => ({ ...curr, orders: [newOrder, ...(curr.orders || [])] }));
+    setOrderForm({
+      orderNumber: `ORD-${new Date().getFullYear()}-${String((tenantData.orders || []).length + 102)}`,
+      customerName: '',
+      customerPhone: '',
+      deliveryAddress: '',
+      itemSummary: '',
+      totalAmount: '',
+      riderOrCourier: '',
+      status: 'Order Placed',
+    });
+    showToast(`Order ${newOrder.orderNumber} created & live tracking active`);
+  };
+
+  const handleAdvanceOrderStage = (orderId, nextStage) => {
+    updateTenantData((curr) => ({
+      ...curr,
+      orders: (curr.orders || []).map((o) =>
+        o.id === orderId
+          ? { ...o, status: nextStage, updatedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }
+          : o
+      ),
+    }));
+    showToast(`Order status updated to "${nextStage}"`);
+  };
+
+  // ================= DOCUMENT & MEDIA STUDIO =================
+  const docCanvasRef = useRef(null);
+  const [docEditor, setDocEditor] = useState({
+    title: '',
+    sourceType: 'Device / Gallery',
+    fileKind: 'none',
+    rawDataUrl: '',
+    overlayHeading: '',
+    overlayNote: '',
+    textColor: '#0f172a',
+    textPosX: 40,
+    textPosY: 60,
+    addStamp: false,
+    stampPosX: 70,
+    stampPosY: 75,
+    addLogo: false,
+    rotation: 0,
+    brightness: 100,
+    contrast: 100,
+    recipientPhone: '',
+  });
+  const [savingDoc, setSavingDoc] = useState(false);
+
+  const handleImportDeviceFile = (file) => {
+    if (!file) return;
+    const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+    const reader = new FileReader();
+    reader.onload = () => {
+      setDocEditor((prev) => ({
+        ...prev,
+        title: file.name,
+        sourceType: 'Device / Gallery',
+        fileKind: isPdf ? 'pdf' : 'image',
+        rawDataUrl: reader.result,
+        rotation: 0,
+        brightness: 100,
+        contrast: 100,
+      }));
+      showToast(`Loaded "${file.name}" into Document Studio`);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleOpenGoogleDrivePicker = () => {
+    if (!driveConfig.apiKey || !driveConfig.clientId) {
+      showToast('Add your Google Drive API Key & Client ID in Company & Brand Setup first.', 'error');
+      return;
+    }
+    const loadScript = (src) =>
+      new Promise((resolve) => {
+        if (document.querySelector(`script[src="${src}"]`)) return resolve();
+        const s = document.createElement('script');
+        s.src = src;
+        s.onload = resolve;
+        document.body.appendChild(s);
+      });
+
+    Promise.all([
+      loadScript('https://apis.google.com/js/api.js'),
+      loadScript('https://accounts.google.com/gsi/client'),
+    ]).then(() => {
+      window.gapi.load('picker', () => {
+        const tokenClient = window.google.accounts.oauth2.initTokenClient({
+          client_id: driveConfig.clientId,
+          scope: 'https://www.googleapis.com/auth/drive.readonly',
+          callback: (tokenResponse) => {
+            if (!tokenResponse?.access_token) return;
+            const accessToken = tokenResponse.access_token;
+            const view = new window.google.picker.DocsView()
+              .setIncludeFolders(true)
+              .setMimeTypes('image/png,image/jpeg,image/webp,application/pdf');
+            const picker = new window.google.picker.PickerBuilder()
+              .addView(view)
+              .setOAuthToken(accessToken)
+              .setDeveloperKey(driveConfig.apiKey)
+              .setCallback(async (data) => {
+                if (data.action === window.google.picker.Action.PICKED) {
+                  const picked = data.docs[0];
+                  const res = await fetch(`https://www.googleapis.com/drive/v3/files/${picked.id}?alt=media`, {
+                    headers: { Authorization: `Bearer ${accessToken}` },
+                  });
+                  const blob = await res.blob();
+                  const isPdf = picked.mimeType === 'application/pdf';
+                  const reader = new FileReader();
+                  reader.onload = () => {
+                    setDocEditor((prev) => ({
+                      ...prev,
+                      title: picked.name,
+                      sourceType: 'Google Drive',
+                      fileKind: isPdf ? 'pdf' : 'image',
+                      rawDataUrl: reader.result,
+                      rotation: 0,
+                      brightness: 100,
+                      contrast: 100,
+                    }));
+                    showToast(`Imported "${picked.name}" from Google Drive`);
+                  };
+                  reader.readAsDataURL(blob);
+                }
+              })
+              .build();
+            picker.setVisible(true);
+          },
+        });
+        tokenClient.requestAccessToken({ prompt: '' });
+      });
+    });
+  };
+
+  useEffect(() => {
+    if (docEditor.fileKind !== 'image' || !docEditor.rawDataUrl || !docCanvasRef.current) return;
+    const canvas = docCanvasRef.current;
+    const ctx = canvas.getContext('2d');
+    const baseImg = new Image();
+    baseImg.crossOrigin = 'anonymous';
+    baseImg.onload = () => {
+      const rad = (docEditor.rotation * Math.PI) / 180;
+      const swap = docEditor.rotation % 180 !== 0;
+      const w = swap ? baseImg.height : baseImg.width;
+      const h = swap ? baseImg.width : baseImg.height;
+      const scale = Math.min(900 / w, 900 / h, 1);
+      canvas.width = Math.round(w * scale);
+      canvas.height = Math.round(h * scale);
+
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.save();
+      ctx.filter = `brightness(${docEditor.brightness}%) contrast(${docEditor.contrast}%)`;
+      ctx.translate(canvas.width / 2, canvas.height / 2);
+      ctx.rotate(rad);
+      ctx.drawImage(
+        baseImg,
+        (-baseImg.width * scale) / 2,
+        (-baseImg.height * scale) / 2,
+        baseImg.width * scale,
+        baseImg.height * scale
+      );
+      ctx.restore();
+
+      const tx = (docEditor.textPosX / 100) * canvas.width;
+      const ty = (docEditor.textPosY / 100) * canvas.height;
+      if (docEditor.overlayHeading) {
+        ctx.font = 'bold 26px sans-serif';
+        ctx.fillStyle = docEditor.textColor;
+        ctx.fillText(docEditor.overlayHeading, tx, ty);
+      }
+      if (docEditor.overlayNote) {
+        ctx.font = '16px sans-serif';
+        ctx.fillStyle = docEditor.textColor;
+        docEditor.overlayNote.split('\n').forEach((line, idx) => {
+          ctx.fillText(line, tx, ty + 28 + idx * 22);
+        });
+      }
+
+      if (docEditor.addLogo && activeTenant.logoUrl) {
+        const logoImg = new Image();
+        logoImg.crossOrigin = 'anonymous';
+        logoImg.onload = () => {
+          const lw = Math.min(110, canvas.width * 0.18);
+          const lh = (logoImg.height / logoImg.width) * lw;
+          ctx.drawImage(logoImg, 24, 24, lw, lh);
+        };
+        logoImg.src = activeTenant.logoUrl;
+      }
+
+      if (docEditor.addStamp && activeTenant.stampUrl) {
+        const stampImg = new Image();
+        stampImg.crossOrigin = 'anonymous';
+        stampImg.onload = () => {
+          const sw = Math.min(140, canvas.width * 0.22);
+          const sh = (stampImg.height / stampImg.width) * sw;
+          const sx = (docEditor.stampPosX / 100) * (canvas.width - sw);
+          const sy = (docEditor.stampPosY / 100) * (canvas.height - sh);
+          ctx.drawImage(stampImg, sx, sy, sw, sh);
+        };
+        stampImg.src = activeTenant.stampUrl;
+      }
+    };
+    baseImg.src = docEditor.rawDataUrl;
+  }, [docEditor, activeTenant.logoUrl, activeTenant.stampUrl]);
+
+  const getEditedDocumentBlob = async () => {
+    if (docEditor.fileKind === 'image' && docCanvasRef.current) {
+      return new Promise((resolve) => docCanvasRef.current.toBlob((blob) => resolve(blob), 'image/png'));
+    }
+    if (docEditor.rawDataUrl) {
+      const res = await fetch(docEditor.rawDataUrl);
+      return await res.blob();
+    }
+    return null;
+  };
+
+  const handleSaveEditedDocumentToVault = async () => {
+    if (!docEditor.rawDataUrl) {
+      showToast('Upload or import a file first.', 'error');
+      return;
+    }
+    setSavingDoc(true);
+    try {
+      const blob = await getEditedDocumentBlob();
+      const isImage = docEditor.fileKind === 'image';
+      const cleanName = (docEditor.title || `document-${Date.now()}`).replace(/[^a-zA-Z0-9._-]/g, '_');
+      const finalFileName = isImage && !cleanName.toLowerCase().endsWith('.png') ? `${cleanName}.png` : cleanName;
+      let publicUrl = '';
+
+      if (supabase && blob) {
+        const storagePath = `${activeTenant.id}/${Date.now()}-${finalFileName}`;
+        const { error } = await supabase.storage.from('tenant-documents').upload(storagePath, blob, {
+          contentType: isImage ? 'image/png' : 'application/pdf',
+          upsert: true,
+        });
+        if (!error) {
+          const { data: pub } = supabase.storage.from('tenant-documents').getPublicUrl(storagePath);
+          publicUrl = pub?.publicUrl || '';
+        }
+      }
+
+      const dataUrl = isImage && docCanvasRef.current ? docCanvasRef.current.toDataURL('image/png') : docEditor.rawDataUrl;
+      const savedDoc = {
+        id: `doc-${Date.now()}`,
+        title: finalFileName,
+        sourceType: docEditor.sourceType,
+        fileKind: docEditor.fileKind,
+        publicUrl,
+        dataUrl: publicUrl ? '' : dataUrl,
+        overlayHeading: docEditor.overlayHeading,
+        overlayNote: docEditor.overlayNote,
+        stamped: docEditor.addStamp,
+        createdAt: new Date().toISOString().split('T')[0],
+      };
+
+      updateTenantData((curr) => ({ ...curr, documents: [savedDoc, ...(curr.documents || [])] }));
+      showToast(publicUrl ? 'Saved to Private Cloud Vault & ready for WhatsApp!' : 'Saved to Local Workspace Vault');
+    } finally {
+      setSavingDoc(false);
+    }
+  };
+
+  const handleWhatsAppShareCurrentDoc = async () => {
+    const blob = await getEditedDocumentBlob();
+    if (!blob) {
+      showToast('Select or edit a document first before sharing.', 'error');
+      return;
+    }
+    const isImage = docEditor.fileKind === 'image';
+    const fileName = isImage ? `${(docEditor.title || 'document').replace(/\.[^/.]+$/, '')}-edited.png` : (docEditor.title || 'document.pdf');
+    await shareDirectlyToWhatsApp({
+      title: fileName,
+      text: `Hello, please find "${fileName}" shared from ${activeTenant.legalName} via ZenBiz Studio.${docEditor.overlayHeading ? `\n${docEditor.overlayHeading}` : ''}`,
+      fileBlob: blob,
+      fileName,
+      mimeType: isImage ? 'image/png' : 'application/pdf',
+      phone: docEditor.recipientPhone,
+    });
+  };
+
+  // ================= QUOTES, INVOICES & BUSINESS PLANS =================
   const nextQuoteNum = `QT-${new Date().getFullYear()}-${String(tenantData.quotes.length + 1).padStart(3, '0')}`;
   const [quoteForm, setQuoteForm] = useState({
+    theme: 'classic',
     quoteNumber: nextQuoteNum,
     clientId: '',
     clientName: '',
@@ -554,6 +1401,7 @@ export default function App() {
 
   const nextInvNum = `INV-${new Date().getFullYear()}-${String(tenantData.invoices.length + 1).padStart(3, '0')}`;
   const [invForm, setInvForm] = useState({
+    theme: 'classic',
     invoiceNumber: nextInvNum,
     quoteId: null,
     clientId: '',
@@ -567,58 +1415,57 @@ export default function App() {
     items: [{ id: 'ii-1', catalogId: '', description: '', qty: 1, rate: 0 }],
     discount: 0,
     vatRate: activeTenant.vatRate,
-    paymentGateway: 'Direct Bank Transfer',
-    paymentLink: '',
+    // Account 1: Primary Local Bank Account
     bankName: activeTenant.bankName || '',
     accountName: activeTenant.accountName || activeTenant.legalName,
     accountNumber: activeTenant.accountNumber || '',
+    // Account 2: International / Flutterwave / Paystack Permanent Account
+    showIntlAccount: Boolean(activeTenant.intlAccountNumberOrLink || activeTenant.intlBankOrProvider),
+    intlAccountLabel: activeTenant.intlAccountLabel || 'International / Flutterwave / Paystack Account',
+    intlBankOrProvider: activeTenant.intlBankOrProvider || '',
+    intlAccountName: activeTenant.intlAccountName || activeTenant.legalName,
+    intlAccountNumberOrLink: activeTenant.intlAccountNumberOrLink || '',
+    // Account 3: Additional Settlement Account
+    showExtraAccount: Boolean(activeTenant.extraAccountNumber || activeTenant.extraBankName),
+    extraAccountLabel: activeTenant.extraAccountLabel || 'Additional Account',
+    extraBankName: activeTenant.extraBankName || '',
+    extraAccountName: activeTenant.extraAccountName || '',
+    extraAccountNumber: activeTenant.extraAccountNumber || '',
     notes: 'Payment due within 7 days. Please quote the invoice number on bank transfers.',
     status: 'Pending',
   });
 
-  // Reset form defaults cleanly whenever activeTenant changes so one company's bank details never leak into another
   useEffect(() => {
-    setQuoteForm({
+    setQuoteForm((prev) => ({
+      ...prev,
       quoteNumber: `QT-${new Date().getFullYear()}-${String(tenantData.quotes.length + 1).padStart(3, '0')}`,
-      clientId: '',
-      clientName: '',
-      clientCompany: '',
-      clientEmail: '',
-      clientAddress: '',
       currency: activeTenant.defaultCurrency || 'NGN',
-      issueDate: new Date().toISOString().split('T')[0],
-      validUntil: new Date(Date.now() + 14 * 86400000).toISOString().split('T')[0],
-      scopeSummary: '',
-      items: [{ id: 'qi-1', catalogId: '', description: '', qty: 1, rate: 0 }],
-      discount: 0,
       vatRate: activeTenant.vatRate ?? 7.5,
-    });
-    setInvForm({
+    }));
+    setInvForm((prev) => ({
+      ...prev,
       invoiceNumber: `INV-${new Date().getFullYear()}-${String(tenantData.invoices.length + 1).padStart(3, '0')}`,
-      quoteId: null,
-      clientId: '',
-      clientName: '',
-      clientCompany: '',
-      clientEmail: '',
-      clientAddress: '',
       currency: activeTenant.defaultCurrency || 'NGN',
-      issueDate: new Date().toISOString().split('T')[0],
-      dueDate: new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0],
-      items: [{ id: 'ii-1', catalogId: '', description: '', qty: 1, rate: 0 }],
-      discount: 0,
       vatRate: activeTenant.vatRate ?? 7.5,
-      paymentGateway: 'Direct Bank Transfer',
-      paymentLink: '',
       bankName: activeTenant.bankName || '',
       accountName: activeTenant.accountName || activeTenant.legalName,
       accountNumber: activeTenant.accountNumber || '',
-      notes: 'Payment due within 7 days. Please quote the invoice number on bank transfers.',
-      status: 'Pending',
-    });
+      showIntlAccount: Boolean(activeTenant.intlAccountNumberOrLink || activeTenant.intlBankOrProvider),
+      intlAccountLabel: activeTenant.intlAccountLabel || 'International / Flutterwave / Paystack Account',
+      intlBankOrProvider: activeTenant.intlBankOrProvider || '',
+      intlAccountName: activeTenant.intlAccountName || activeTenant.legalName,
+      intlAccountNumberOrLink: activeTenant.intlAccountNumberOrLink || '',
+      showExtraAccount: Boolean(activeTenant.extraAccountNumber || activeTenant.extraBankName),
+      extraAccountLabel: activeTenant.extraAccountLabel || 'Additional Account',
+      extraBankName: activeTenant.extraBankName || '',
+      extraAccountName: activeTenant.extraAccountName || '',
+      extraAccountNumber: activeTenant.extraAccountNumber || '',
+    }));
     setActivePlan(null);
   }, [activeTenant.id]);
 
   const [planIntake, setPlanIntake] = useState({
+    theme: 'teal',
     clientId: '',
     businessName: '',
     industry: '',
@@ -659,14 +1506,17 @@ export default function App() {
   const invTotals = calcTotals(invForm.items, invForm.discount, invForm.vatRate);
 
   const kpis = useMemo(() => {
-    const paidRev = tenantData.invoices.filter((i) => i.status === 'Paid').reduce((s, i) => s + Number(i.totalAmount || 0), 0);
+    const paidInvoices = tenantData.invoices.filter((i) => i.status === 'Paid').reduce((s, i) => s + Number(i.totalAmount || 0), 0);
+    const scannedIncome = (tenantData.incomeEntries || []).reduce((s, inc) => s + Number(inc.amount || 0), 0);
+    const totalIncome = paidInvoices + scannedIncome;
     const pendingRev = tenantData.invoices.filter((i) => i.status !== 'Paid').reduce((s, i) => s + Number(i.totalAmount || 0), 0);
     const openQuotesVal = tenantData.quotes.filter((q) => q.status !== 'Converted').reduce((s, q) => s + Number(q.totalAmount || 0), 0);
     const totalExpenses = tenantData.expenses.reduce((s, e) => s + Number(e.amount || 0), 0);
-    const netProfit = paidRev - totalExpenses;
+    const netProfit = totalIncome - totalExpenses;
     const highRisks = tenantData.risks.filter((r) => Number(r.likelihood) * Number(r.impact) >= 15 && r.status !== 'Closed').length;
     const lowStock = tenantData.catalog.filter((c) => c.itemType === 'Product' && Number(c.stockQty) <= Number(c.reorderLevel)).length;
-    return { paidRev, pendingRev, openQuotesVal, totalExpenses, netProfit, highRisks, lowStock };
+    const activeOrders = (tenantData.orders || []).filter((o) => o.status !== 'Delivered').length;
+    return { totalIncome, pendingRev, openQuotesVal, totalExpenses, netProfit, highRisks, lowStock, activeOrders };
   }, [tenantData]);
 
   const DocumentWatermark = () => {
@@ -704,7 +1554,7 @@ export default function App() {
     await persistTenantProfile(created);
     setActiveTenantId(created.id);
     setShowNewTenantModal(false);
-    setNewTenantForm({ legalName: '', tradingName: '', rcNumber: '', email: '', address: '', defaultCurrency: 'NGN', planTier: 'Growth' });
+    setNewTenantForm({ legalName: '', tradingName: '', rcNumber: '', email: '', address: '', defaultCurrency: 'NGN', planTier: 'Starter' });
     showToast(`SaaS Workspace "${created.legalName}" provisioned (${created.planTier})`);
   };
 
@@ -779,7 +1629,8 @@ export default function App() {
   };
 
   const handleConvertQuoteToInvoice = (quote) => {
-    setInvForm({
+    setInvForm((prev) => ({
+      ...prev,
       invoiceNumber: `INV-${new Date().getFullYear()}-${String(tenantData.invoices.length + 1).padStart(3, '0')}`,
       quoteId: quote.id,
       clientId: '',
@@ -793,14 +1644,9 @@ export default function App() {
       items: quote.items.map((i, idx) => ({ ...i, id: `conv-${idx}-${Date.now()}` })),
       discount: quote.discount,
       vatRate: quote.vatRate,
-      paymentGateway: 'Direct Bank Transfer',
-      paymentLink: '',
-      bankName: activeTenant.bankName || '',
-      accountName: activeTenant.accountName || activeTenant.legalName,
-      accountNumber: activeTenant.accountNumber || '',
       notes: `Converted from Approved Quote ${quote.quoteNumber}.`,
       status: 'Pending',
-    });
+    }));
     updateTenantData((curr) => ({
       ...curr,
       quotes: curr.quotes.map((q) => (q.id === quote.id ? { ...q, status: 'Converted' } : q)),
@@ -811,21 +1657,31 @@ export default function App() {
 
   const handleSaveInvoice = async () => {
     if (tenantData.invoices.length >= activeLimits.maxInvoices) {
-      showToast(`Plan limit reached (${activeLimits.maxInvoices} invoices on ${activeTenant.planTier}). Upgrade to Growth or Enterprise for unlimited invoices.`, 'error');
+      triggerUpgradePrompt(
+        `You have reached your ${activeLimits.maxInvoices}-invoice limit on the ${activeTenant.planTier} plan. Upgrade to Starter ($20/mo) or Growth ($45/mo) for more invoices.`,
+        'Starter'
+      );
       return;
     }
     if (!invForm.clientCompany && !invForm.clientName) {
       showToast('Enter Client Name or Client Company before saving invoice.', 'error');
       return;
     }
-    if (invForm.bankName || invForm.accountNumber) {
-      await persistTenantProfile({
-        ...activeTenant,
-        bankName: invForm.bankName || activeTenant.bankName,
-        accountName: invForm.accountName || activeTenant.accountName,
-        accountNumber: invForm.accountNumber || activeTenant.accountNumber,
-      });
-    }
+
+    await persistTenantProfile({
+      ...activeTenant,
+      bankName: invForm.bankName || activeTenant.bankName,
+      accountName: invForm.accountName || activeTenant.accountName,
+      accountNumber: invForm.accountNumber || activeTenant.accountNumber,
+      intlAccountLabel: invForm.intlAccountLabel,
+      intlBankOrProvider: invForm.intlBankOrProvider,
+      intlAccountName: invForm.intlAccountName,
+      intlAccountNumberOrLink: invForm.intlAccountNumberOrLink,
+      extraAccountLabel: invForm.extraAccountLabel,
+      extraBankName: invForm.extraBankName,
+      extraAccountName: invForm.extraAccountName,
+      extraAccountNumber: invForm.extraAccountNumber,
+    });
 
     const record = {
       id: `inv-${Date.now()}`,
@@ -842,11 +1698,17 @@ export default function App() {
       discount: Number(invForm.discount) || 0,
       vatRate: Number(invForm.vatRate) || 0,
       totalAmount: invTotals.total,
-      paymentGateway: invForm.paymentGateway,
-      paymentLink: invForm.paymentLink,
       bankName: invForm.bankName,
       accountName: invForm.accountName,
       accountNumber: invForm.accountNumber,
+      intlAccountLabel: invForm.showIntlAccount ? invForm.intlAccountLabel : '',
+      intlBankOrProvider: invForm.showIntlAccount ? invForm.intlBankOrProvider : '',
+      intlAccountName: invForm.showIntlAccount ? invForm.intlAccountName : '',
+      intlAccountNumberOrLink: invForm.showIntlAccount ? invForm.intlAccountNumberOrLink : '',
+      extraAccountLabel: invForm.showExtraAccount ? invForm.extraAccountLabel : '',
+      extraBankName: invForm.showExtraAccount ? invForm.extraBankName : '',
+      extraAccountName: invForm.showExtraAccount ? invForm.extraAccountName : '',
+      extraAccountNumber: invForm.showExtraAccount ? invForm.extraAccountNumber : '',
       notes: invForm.notes,
       status: invForm.status,
     };
@@ -878,8 +1740,6 @@ export default function App() {
         vat_rate: record.vatRate,
         total_amount: record.totalAmount,
         status: record.status,
-        payment_gateway: record.paymentGateway,
-        payment_link: record.paymentLink,
         notes: record.notes,
       });
     }
@@ -888,7 +1748,10 @@ export default function App() {
 
   const handleGenerateBusinessPlan = async () => {
     if (tenantData.plans.length >= activeLimits.maxPlans) {
-      showToast(`Plan limit reached (${activeLimits.maxPlans} AI Business Plans on ${activeTenant.planTier}). Upgrade to Enterprise for unlimited AI plans.`, 'error');
+      triggerUpgradePrompt(
+        `You have used your ${activeLimits.maxPlans} AI Business Plan allowance on ${activeTenant.planTier}. Upgrade to Starter ($20/mo) or Growth ($45/mo) to generate more plans.`,
+        'Growth'
+      );
       return;
     }
     if (!planIntake.businessName || !planIntake.industry) {
@@ -924,6 +1787,7 @@ export default function App() {
 
       const planObj = {
         id: `bp-${Date.now()}`,
+        theme: planIntake.theme,
         businessName: planIntake.businessName,
         industry: planIntake.industry,
         location: planIntake.location,
@@ -965,7 +1829,7 @@ export default function App() {
               <img src="/logo.png" alt="ZenBiz Studio" className="w-11 h-11 rounded-xl bg-white p-1 object-contain" onError={(e) => { e.currentTarget.style.display = 'none'; }} />
               <div>
                 <h1 className="text-lg font-black tracking-tight">ZenBiz Studio</h1>
-                <p className="text-xs text-indigo-400 font-medium">Enterprise SaaS • Invoices • AI Plans • ERP • ERM</p>
+                <p className="text-xs text-indigo-400 font-medium">AI Bookkeeping • Invoices • Orders • ERP • ERM</p>
               </div>
             </div>
           </div>
@@ -1100,18 +1964,30 @@ export default function App() {
     );
   }
 
+  const activeInvTheme = DOC_THEMES[invForm.theme] || DOC_THEMES.classic;
+  const activeQuoteTheme = DOC_THEMES[quoteForm.theme] || DOC_THEMES.classic;
+  const activePlanTheme = DOC_THEMES[activePlan?.theme || planIntake.theme] || DOC_THEMES.teal;
+
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex font-sans">
+    <div className={`min-h-screen flex font-sans ${darkMode ? 'dark bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-900'}`}>
       <style>{`
+        .dark main { background-color: #020617; color: #f1f5f9; }
+        .dark main .bg-white { background-color: #0f172a !important; color: #f1f5f9; }
+        .dark main .bg-slate-50, .dark main .bg-slate-100 { background-color: #1e293b !important; }
+        .dark main .border-slate-200, .dark main .border-slate-300, .dark main .border-slate-100 { border-color: #334155 !important; }
+        .dark main .text-slate-900, .dark main .text-slate-800, .dark main .text-slate-700 { color: #f1f5f9 !important; }
+        .dark main .text-slate-600, .dark main .text-slate-500 { color: #94a3b8 !important; }
+        .dark main input, .dark main select, .dark main textarea { background-color: #1e293b !important; color: #f8fafc !important; border-color: #475569 !important; }
+        .dark #printable-document, .dark #printable-document * { background-color: #ffffff !important; color: #0f172a !important; }
         @media print {
           body * { visibility: hidden; }
           #printable-document, #printable-document * { visibility: visible; }
-          #printable-document { position: absolute; left: 0; top: 0; width: 100%; box-shadow: none !important; border: none !important; }
+          #printable-document { position: absolute; left: 0; top: 0; width: 100%; box-shadow: none !important; border: none !important; background: #ffffff !important; color: #0f172a !important; }
         }
       `}</style>
 
       {toast && (
-        <div className={`fixed bottom-5 right-5 z-50 px-4 py-3 rounded-xl shadow-lg text-sm font-medium flex items-center gap-2 text-white ${toast.type === 'error' ? 'bg-rose-600' : 'bg-slate-900'}`}>
+        <div className={`fixed bottom-5 right-5 z-50 px-4 py-3 rounded-xl shadow-lg text-sm font-medium flex items-center gap-2 text-white ${toast.type === 'error' ? 'bg-rose-600' : 'bg-slate-900 border border-slate-700'}`}>
           <CheckCircle2 className="w-4 h-4 text-emerald-400" />
           <span>{toast.msg}</span>
         </div>
@@ -1119,16 +1995,26 @@ export default function App() {
 
       <aside className="w-64 bg-slate-950 text-slate-200 flex flex-col shrink-0 border-r border-slate-800">
         <div className="p-5 border-b border-slate-800">
-          <div className="flex items-center gap-2.5">
-            {activeTenant.logoUrl ? (
-              <img src={activeTenant.logoUrl} alt="Logo" className="w-9 h-9 rounded-lg bg-white p-1 object-contain shrink-0" />
-            ) : (
-              <div className="w-9 h-9 rounded-lg bg-indigo-600 flex items-center justify-center font-bold text-white shrink-0">Z</div>
-            )}
-            <div>
-              <div className="font-bold text-white text-sm tracking-tight">ZenBiz Studio</div>
-              <div className="text-[11px] text-indigo-400 font-medium">{isSuperAdmin ? 'Super Admin Portal' : activeTenant.planTier}</div>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              {activeTenant.logoUrl ? (
+                <img src={activeTenant.logoUrl} alt="Logo" className="w-9 h-9 rounded-lg bg-white p-1 object-contain shrink-0" />
+              ) : (
+                <div className="w-9 h-9 rounded-lg bg-indigo-600 flex items-center justify-center font-bold text-white shrink-0">Z</div>
+              )}
+              <div>
+                <div className="font-bold text-white text-sm tracking-tight">ZenBiz Studio</div>
+                <div className="text-[11px] text-indigo-400 font-medium">{isSuperAdmin ? 'Super Admin HQ' : activeTenant.planTier}</div>
+              </div>
             </div>
+            <button
+              type="button"
+              onClick={() => setDarkMode(!darkMode)}
+              title={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              className="p-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-amber-300"
+            >
+              {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4 text-slate-300" />}
+            </button>
           </div>
 
           <div className="mt-4">
@@ -1158,18 +2044,36 @@ export default function App() {
               </div>
             )}
           </div>
+
+          {!isSuperAdmin && activeTenant.planTier !== 'Enterprise' && (
+            <button
+              type="button"
+              onClick={() =>
+                triggerUpgradePrompt(
+                  'Unlock higher limits, unlimited AI receipt scanning, and full ERP/ERM capabilities.',
+                  activeTenant.planTier === 'Free Trial' ? 'Starter' : activeTenant.planTier === 'Starter' ? 'Growth' : 'Enterprise'
+                )
+              }
+              className="mt-3 w-full py-2 px-3 rounded-lg bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 shadow"
+            >
+              <Crown className="w-3.5 h-3.5" /> Upgrade Plan (Save 20% Yearly)
+            </button>
+          )}
         </div>
 
         <nav className="flex-1 p-3 space-y-1 overflow-y-auto text-xs font-medium">
           {[
             { id: 'dashboard', label: 'Executive Dashboard', icon: LayoutDashboard },
+            { id: 'bookkeeping', label: 'AI Bookkeeping Scanner', icon: ScanLine },
+            { id: 'orders', label: 'Real-Time Orders', icon: Truck },
             { id: 'quotes', label: 'Auto Quote Maker', icon: FileCheck2 },
             { id: 'invoices', label: 'Company Invoices', icon: FileText },
+            { id: 'documents', label: 'Document & Media Studio', icon: FolderOpen },
             { id: 'plans', label: 'AI Business Plan Studio', icon: Sparkles },
-            { id: 'erp', label: 'ERP Catalog & Expenses', icon: Package },
-            { id: 'erm', label: 'ERM Risk & Compliance', icon: ShieldAlert },
+            { id: 'erp', label: 'ERP Catalog & Expenses', icon: Package, locked: !activeLimits.erpEnabled },
+            { id: 'erm', label: 'ERM Risk & Compliance', icon: ShieldAlert, locked: !activeLimits.ermEnabled },
             { id: 'clients', label: 'Client CRM Directory', icon: Users },
-            { id: 'developers', label: 'Developer API Keys', icon: Key },
+            { id: 'developers', label: 'Developer API Keys', icon: Key, locked: !activeLimits.apiEnabled },
             ...(isSuperAdmin ? [{ id: 'tenants', label: 'SaaS Reseller Admin', icon: Layers }] : []),
             { id: 'settings', label: 'Company & Brand Setup', icon: Settings },
           ].map((item) => {
@@ -1178,7 +2082,16 @@ export default function App() {
             return (
               <button
                 key={item.id}
-                onClick={() => setActiveTab(item.id)}
+                onClick={() => {
+                  if (item.locked && !isSuperAdmin) {
+                    triggerUpgradePrompt(
+                      `${item.label} is available on ${item.id === 'erp' ? 'Starter ($20/mo) & Growth' : 'Enterprise ($85/mo)'} plans. Upgrade now to unlock this module.`,
+                      item.id === 'erp' ? 'Starter' : 'Enterprise'
+                    );
+                    return;
+                  }
+                  setActiveTab(item.id);
+                }}
                 className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg transition ${
                   active ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-300 hover:bg-slate-900 hover:text-white'
                 }`}
@@ -1187,6 +2100,7 @@ export default function App() {
                   <Icon className="w-4 h-4" />
                   {item.label}
                 </span>
+                {item.locked && !isSuperAdmin && <Lock className="w-3 h-3 text-amber-400" />}
               </button>
             );
           })}
@@ -1220,6 +2134,20 @@ export default function App() {
       </aside>
 
       <main className="flex-1 overflow-y-auto p-6 lg:p-8">
+        {activeTenant.planTier === 'Free Trial' && !isSuperAdmin && (
+          <div className="mb-5 p-3.5 rounded-xl bg-amber-50 border border-amber-300 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="text-amber-950 font-medium">
+              <span className="font-bold">Free Trial Mode:</span> {tenantData.invoices.length}/{activeLimits.maxInvoices} Invoices used • {totalBookkeepingScans}/{activeLimits.maxBookkeepingScans} AI Scans used. Upgrade to Starter ($20/mo or $192/yr) to remove trial caps.
+            </div>
+            <button
+              onClick={() => triggerUpgradePrompt('Choose a Monthly or Annual plan (Save 20% on Annual) to unlock full limits.', 'Starter')}
+              className="px-3.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold flex items-center gap-1.5"
+            >
+              <Crown className="w-3.5 h-3.5" /> View Plans & Upgrade
+            </button>
+          </div>
+        )}
+
         <div className="flex flex-wrap items-center justify-between gap-4 pb-6 mb-6 border-b border-slate-200">
           <div className="flex items-center gap-3.5">
             {activeTenant.logoUrl && (
@@ -1247,14 +2175,19 @@ export default function App() {
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
-            {supabase && (
-              <button onClick={syncFromSupabase} className="px-3 py-2 text-xs font-medium bg-white border border-slate-200 rounded-lg hover:bg-slate-50 flex items-center gap-1.5">
-                <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} /> Sync DB
-              </button>
-            )}
-            <button onClick={() => setActiveTab('quotes')} className="px-3 py-2 text-xs font-medium bg-white border border-slate-200 rounded-lg hover:bg-slate-50">
-              + New Quote
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="px-2.5 py-1.5 text-[11px] font-semibold bg-slate-100 text-slate-700 rounded-lg border border-slate-200">
+              Live FX: $1 = ₦{liveUsdToNgn.toLocaleString('en-US')}
+            </span>
+            <button onClick={() => setDarkMode(!darkMode)} className="px-3 py-2 text-xs font-medium bg-white border border-slate-200 rounded-lg hover:bg-slate-50 flex items-center gap-1.5">
+              {darkMode ? <Sun className="w-3.5 h-3.5 text-amber-400" /> : <Moon className="w-3.5 h-3.5" />}
+              {darkMode ? 'Light' : 'Dark'}
+            </button>
+            <button onClick={() => setActiveTab('bookkeeping')} className="px-3 py-2 text-xs font-medium bg-white border border-slate-200 rounded-lg hover:bg-slate-50 flex items-center gap-1.5">
+              <ScanLine className="w-3.5 h-3.5 text-emerald-600" /> Scan Receipt
+            </button>
+            <button onClick={() => setActiveTab('orders')} className="px-3 py-2 text-xs font-medium bg-white border border-slate-200 rounded-lg hover:bg-slate-50 flex items-center gap-1.5">
+              <Truck className="w-3.5 h-3.5 text-indigo-600" /> Track Orders
             </button>
             <button onClick={() => setActiveTab('invoices')} className="px-3 py-2 text-xs font-medium bg-indigo-600 text-white rounded-lg hover:bg-indigo-700">
               + New Invoice
@@ -1262,12 +2195,570 @@ export default function App() {
           </div>
         </div>
 
+        {/* AI SCAN-TO-BOOKKEEPING MODULE */}
+        {activeTab === 'bookkeeping' && (
+          <div className="space-y-6">
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
+              <div className="xl:col-span-5 bg-white p-6 rounded-xl border border-slate-200 space-y-4 text-xs">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h2 className="font-bold text-base flex items-center gap-2">
+                      <ScanLine className="w-4 h-4 text-emerald-600" /> AI Scan-to-Bookkeeping
+                    </h2>
+                    <p className="text-slate-500 mt-0.5">
+                      Snap or upload any receipt, supplier bill, or credit alert ({totalBookkeepingScans}
+                      {Number.isFinite(activeLimits.maxBookkeepingScans) ? `/${activeLimits.maxBookkeepingScans}` : ''} used).
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleExportBookkeepingCsv}
+                    className="px-3 py-1.5 rounded-lg bg-slate-900 text-white font-semibold flex items-center gap-1.5"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5" /> Export CSV
+                  </button>
+                </div>
+
+                <label className="cursor-pointer p-5 rounded-xl border-2 border-dashed border-emerald-400 bg-emerald-50/50 hover:bg-emerald-50 flex flex-col items-center justify-center text-center gap-1.5">
+                  <Upload className="w-6 h-6 text-emerald-600" />
+                  <span className="font-bold text-sm text-emerald-900">
+                    {scanState.scanning ? 'AI Reading Receipt & Extracting Figures...' : 'Scan / Upload Receipt or Credit Slip'}
+                  </span>
+                  <span className="text-[11px] text-emerald-700">Supports Camera Photo, Gallery Image (JPG/PNG), or PDF</span>
+                  <input
+                    type="file"
+                    accept="image/*,.pdf"
+                    capture="environment"
+                    onChange={(e) => handleScanReceiptFile(e.target.files?.[0])}
+                    className="hidden"
+                  />
+                </label>
+
+                <form onSubmit={handlePostScannedBookkeeping} className="space-y-3 pt-2">
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="font-semibold text-slate-600 block mb-1">Bookkeeping Entry Type *</label>
+                      <select
+                        value={scanState.entryType}
+                        onChange={(e) => setScanState({ ...scanState, entryType: e.target.value })}
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2 font-semibold"
+                      >
+                        <option value="Expense">Expense (Money Out)</option>
+                        <option value="Income">Income (Money In)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="font-semibold text-slate-600 block mb-1">Date *</label>
+                      <input
+                        type="date"
+                        value={scanState.entryDate}
+                        onChange={(e) => setScanState({ ...scanState, entryDate: e.target.value })}
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="font-semibold text-slate-600 block mb-1">
+                        {scanState.entryType === 'Income' ? 'Customer / Payer *' : 'Vendor / Merchant *'}
+                      </label>
+                      <input
+                        required
+                        placeholder="e.g. TotalEnergies / Client Name"
+                        value={scanState.partyName}
+                        onChange={(e) => setScanState({ ...scanState, partyName: e.target.value })}
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2"
+                      />
+                    </div>
+                    <div>
+                      <label className="font-semibold text-slate-600 block mb-1">Category</label>
+                      <select
+                        value={scanState.category}
+                        onChange={(e) => setScanState({ ...scanState, category: e.target.value })}
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2"
+                      >
+                        <option value="Operations">Operations</option>
+                        <option value="Sales Revenue">Sales Revenue</option>
+                        <option value="Inventory Restock">Inventory Restock</option>
+                        <option value="Logistics & Fuel">Logistics & Fuel</option>
+                        <option value="Cloud & Software">Cloud & Software</option>
+                        <option value="Marketing & Ads">Marketing & Ads</option>
+                        <option value="Payroll & Contractors">Payroll & Contractors</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="font-semibold text-slate-600 block mb-1">Total Amount ({activeTenant.defaultCurrency}) *</label>
+                      <input
+                        required
+                        type="number"
+                        step="0.01"
+                        placeholder="0.00"
+                        value={scanState.amount}
+                        onChange={(e) => setScanState({ ...scanState, amount: e.target.value })}
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2 font-bold"
+                      />
+                    </div>
+                    <div>
+                      <label className="font-semibold text-slate-600 block mb-1">Extracted Notes / Items</label>
+                      <input
+                        placeholder="Receipt description"
+                        value={scanState.notes}
+                        onChange={(e) => setScanState({ ...scanState, notes: e.target.value })}
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2"
+                      />
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    className={`w-full py-2.5 text-white rounded-lg font-semibold ${
+                      scanState.entryType === 'Income' ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-indigo-600 hover:bg-indigo-700'
+                    }`}
+                  >
+                    Post {scanState.entryType} to Profit & Loss Ledger
+                  </button>
+                </form>
+              </div>
+
+              <div className="xl:col-span-7 bg-white p-6 rounded-xl border border-slate-200 space-y-4 text-xs">
+                <div className="grid grid-cols-3 gap-3">
+                  <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200">
+                    <div className="text-emerald-700 font-semibold">Total Booked Income</div>
+                    <div className="text-lg font-black text-emerald-900 mt-0.5">{formatMoney(kpis.totalIncome, activeTenant.defaultCurrency)}</div>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200">
+                    <div className="text-rose-700 font-semibold">Total Booked Expenses</div>
+                    <div className="text-lg font-black text-rose-900 mt-0.5">{formatMoney(kpis.totalExpenses, activeTenant.defaultCurrency)}</div>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-indigo-50 border border-indigo-200">
+                    <div className="text-indigo-700 font-semibold">Net Operating Profit</div>
+                    <div className="text-lg font-black text-indigo-900 mt-0.5">{formatMoney(kpis.netProfit, activeTenant.defaultCurrency)}</div>
+                  </div>
+                </div>
+
+                {scanState.previewUrl && (
+                  <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 flex items-center gap-3">
+                    {scanState.mimeType.includes('pdf') ? (
+                      <div className="px-3 py-2 bg-rose-100 text-rose-700 rounded font-bold">PDF Receipt Attached</div>
+                    ) : (
+                      <img src={scanState.previewUrl} alt="Receipt Preview" className="h-20 w-20 object-cover rounded-lg border" />
+                    )}
+                    <div>
+                      <div className="font-bold text-slate-900">{scanState.fileName}</div>
+                      <div className="text-slate-500">Proof will be saved with this bookkeeping record for tax & audit trail.</div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-2">
+                  <div className="font-bold text-sm text-slate-900">Recent Bookkeeping Entries (Income & Expenses)</div>
+                  <div className="divide-y divide-slate-100 max-h-[340px] overflow-y-auto">
+                    {[
+                      ...(tenantData.incomeEntries || []).map((inc) => ({
+                        id: inc.id,
+                        date: inc.entryDate,
+                        type: 'Income',
+                        party: inc.customer,
+                        category: inc.category,
+                        notes: inc.description,
+                        amount: inc.amount,
+                      })),
+                      ...tenantData.expenses.map((ex) => ({
+                        id: ex.id,
+                        date: ex.expenseDate,
+                        type: 'Expense',
+                        party: ex.vendor,
+                        category: ex.category,
+                        notes: ex.description,
+                        amount: ex.amount,
+                      })),
+                    ]
+                      .sort((a, b) => (b.date || '').localeCompare(a.date || ''))
+                      .map((row) => (
+                        <div key={row.id} className="py-2.5 flex items-center justify-between gap-2">
+                          <div>
+                            <div className="font-bold">
+                              <span className={`px-2 py-0.5 rounded text-[10px] mr-1.5 ${row.type === 'Income' ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}`}>
+                                {row.type}
+                              </span>
+                              {row.party}
+                            </div>
+                            <div className="text-slate-500 mt-0.5">{row.date} • {row.category} {row.notes ? `• ${row.notes}` : ''}</div>
+                          </div>
+                          <div className={`font-bold ${row.type === 'Income' ? 'text-emerald-600' : 'text-rose-600'}`}>
+                            {row.type === 'Income' ? '+' : '-'}{formatMoney(row.amount, activeTenant.defaultCurrency)}
+                          </div>
+                        </div>
+                      ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* REAL-TIME ORDER TRACKING MODULE */}
+        {activeTab === 'orders' && (
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
+            <form onSubmit={handleCreateOrder} className="xl:col-span-4 bg-white p-6 rounded-xl border border-slate-200 space-y-3 text-xs h-fit">
+              <h2 className="font-bold text-base flex items-center gap-2">
+                <Truck className="w-4 h-4 text-indigo-600" /> Create Live Tracked Order
+              </h2>
+              <input
+                required
+                placeholder="Order Number"
+                value={orderForm.orderNumber}
+                onChange={(e) => setOrderForm({ ...orderForm, orderNumber: e.target.value })}
+                className="w-full border border-slate-300 rounded-lg px-3 py-2 font-semibold"
+              />
+              <input
+                required
+                placeholder="Customer Name *"
+                value={orderForm.customerName}
+                onChange={(e) => setOrderForm({ ...orderForm, customerName: e.target.value })}
+                className="w-full border border-slate-300 rounded-lg px-3 py-2"
+              />
+              <input
+                placeholder="Customer WhatsApp Number (e.g. 2348012345678)"
+                value={orderForm.customerPhone}
+                onChange={(e) => setOrderForm({ ...orderForm, customerPhone: e.target.value })}
+                className="w-full border border-slate-300 rounded-lg px-3 py-2"
+              />
+              <input
+                required
+                placeholder="Ordered Items / Package *"
+                value={orderForm.itemSummary}
+                onChange={(e) => setOrderForm({ ...orderForm, itemSummary: e.target.value })}
+                className="w-full border border-slate-300 rounded-lg px-3 py-2"
+              />
+              <input
+                placeholder="Delivery Address"
+                value={orderForm.deliveryAddress}
+                onChange={(e) => setOrderForm({ ...orderForm, deliveryAddress: e.target.value })}
+                className="w-full border border-slate-300 rounded-lg px-3 py-2"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="number"
+                  placeholder="Order Value"
+                  value={orderForm.totalAmount}
+                  onChange={(e) => setOrderForm({ ...orderForm, totalAmount: e.target.value })}
+                  className="border border-slate-300 rounded-lg px-3 py-2"
+                />
+                <input
+                  placeholder="Dispatch Rider / Courier"
+                  value={orderForm.riderOrCourier}
+                  onChange={(e) => setOrderForm({ ...orderForm, riderOrCourier: e.target.value })}
+                  className="border border-slate-300 rounded-lg px-3 py-2"
+                />
+              </div>
+              <button type="submit" className="w-full py-2.5 bg-indigo-600 text-white rounded-lg font-semibold hover:bg-indigo-700">
+                Launch Live Order Tracker
+              </button>
+            </form>
+
+            <div className="xl:col-span-8 bg-white p-6 rounded-xl border border-slate-200 space-y-4 text-xs">
+              <div>
+                <h2 className="font-bold text-base">Real-Time Fulfillment & Dispatch Board ({(tenantData.orders || []).length})</h2>
+                <p className="text-slate-500">Click any stage pill to update order status in real time and notify the customer on WhatsApp.</p>
+              </div>
+
+              {(tenantData.orders || []).length === 0 ? (
+                <div className="p-10 text-center text-slate-500">No active orders yet. Create an order on the left to track live dispatch stages.</div>
+              ) : (
+                <div className="space-y-3">
+                  {tenantData.orders.map((ord) => {
+                    const currentIdx = ORDER_STAGES.indexOf(ord.status);
+                    return (
+                      <div key={ord.id} className="p-4 rounded-xl border border-slate-200 bg-slate-50/60 space-y-3">
+                        <div className="flex flex-wrap justify-between items-start gap-2">
+                          <div>
+                            <div className="font-bold text-sm text-slate-900">
+                              {ord.orderNumber} • {ord.customerName}
+                            </div>
+                            <div className="text-slate-600 mt-0.5">
+                              Items: <span className="font-semibold">{ord.itemSummary}</span> ({formatMoney(ord.totalAmount, activeTenant.defaultCurrency)})
+                            </div>
+                            {ord.deliveryAddress && <div className="text-slate-500">Address: {ord.deliveryAddress} {ord.riderOrCourier ? `• Rider: ${ord.riderOrCourier}` : ''}</div>}
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-[11px] text-slate-400">Updated {ord.updatedAt}</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                shareDirectlyToWhatsApp({
+                                  phone: ord.customerPhone,
+                                  text: `*LIVE ORDER UPDATE (${ord.orderNumber})*\nHello ${ord.customerName}, your order from *${activeTenant.legalName}* is currently: *${ord.status.toUpperCase()}*.\n\nItems: ${ord.itemSummary}${ord.riderOrCourier ? `\nDispatch Rider: ${ord.riderOrCourier}` : ''}${ord.deliveryAddress ? `\nDelivery Address: ${ord.deliveryAddress}` : ''}`,
+                                })
+                              }
+                              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold flex items-center gap-1"
+                            >
+                              <Share2 className="w-3.5 h-3.5" /> WhatsApp Update
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                          {ORDER_STAGES.map((stage, idx) => {
+                            const done = idx <= currentIdx;
+                            return (
+                              <button
+                                key={stage}
+                                type="button"
+                                onClick={() => handleAdvanceOrderStage(ord.id, stage)}
+                                className={`py-2 px-2.5 rounded-lg border text-[11px] font-semibold transition ${
+                                  done
+                                    ? 'bg-indigo-600 text-white border-indigo-600'
+                                    : 'bg-white text-slate-500 border-slate-200 hover:border-indigo-400'
+                                }`}
+                              >
+                                {idx + 1}. {stage}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* DOCUMENT & MEDIA STUDIO */}
+        {activeTab === 'documents' && (
+          <div className="space-y-6">
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
+              <div className="xl:col-span-5 bg-white p-6 rounded-xl border border-slate-200 space-y-4 text-xs">
+                <div>
+                  <h2 className="font-bold text-base text-slate-900">Import, Edit & Share Documents</h2>
+                  <p className="text-slate-500 mt-0.5">
+                    Import any image or PDF from your gallery, computer files, or Google Drive, stamp/annotate it, save to your private vault, or share directly on WhatsApp.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <label className="cursor-pointer p-3 rounded-xl border-2 border-dashed border-indigo-300 bg-indigo-50/60 hover:bg-indigo-50 flex flex-col items-center justify-center text-center gap-1.5">
+                    <Upload className="w-5 h-5 text-indigo-600" />
+                    <span className="font-bold text-indigo-900">Gallery / Local File</span>
+                    <span className="text-[11px] text-indigo-600">JPG, PNG, WEBP, or PDF</span>
+                    <input
+                      type="file"
+                      accept="image/*,.pdf"
+                      onChange={(e) => handleImportDeviceFile(e.target.files?.[0])}
+                      className="hidden"
+                    />
+                  </label>
+
+                  <button
+                    type="button"
+                    onClick={handleOpenGoogleDrivePicker}
+                    className="p-3 rounded-xl border-2 border-dashed border-emerald-300 bg-emerald-50/60 hover:bg-emerald-50 flex flex-col items-center justify-center text-center gap-1.5"
+                  >
+                    <ExternalLink className="w-5 h-5 text-emerald-600" />
+                    <span className="font-bold text-emerald-900">Import from Google Drive</span>
+                    <span className="text-[11px] text-emerald-700">Pick PDF or Photo from Drive</span>
+                  </button>
+                </div>
+
+                {docEditor.rawDataUrl && (
+                  <div className="space-y-3 pt-3 border-t border-slate-200">
+                    <div>
+                      <label className="font-semibold text-slate-700 block mb-1">Document Title</label>
+                      <input
+                        value={docEditor.title}
+                        onChange={(e) => setDocEditor({ ...docEditor, title: e.target.value })}
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2"
+                      />
+                    </div>
+
+                    {docEditor.fileKind === 'image' && (
+                      <>
+                        <div className="grid grid-cols-3 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setDocEditor((p) => ({ ...p, rotation: (p.rotation + 90) % 360 }))}
+                            className="py-2 px-2.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 font-semibold flex items-center justify-center gap-1"
+                          >
+                            <RotateCw className="w-3.5 h-3.5" /> Rotate 90°
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDocEditor((p) => ({ ...p, addStamp: !p.addStamp }))}
+                            className={`py-2 px-2.5 rounded-lg border font-semibold flex items-center justify-center gap-1 ${
+                              docEditor.addStamp ? 'bg-indigo-600 text-white border-indigo-600' : 'border-slate-300 bg-slate-50'
+                            }`}
+                          >
+                            <Stamp className="w-3.5 h-3.5" /> {docEditor.addStamp ? 'Stamp ON' : 'Add Stamp'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDocEditor((p) => ({ ...p, addLogo: !p.addLogo }))}
+                            className={`py-2 px-2.5 rounded-lg border font-semibold flex items-center justify-center gap-1 ${
+                              docEditor.addLogo ? 'bg-indigo-600 text-white border-indigo-600' : 'border-slate-300 bg-slate-50'
+                            }`}
+                          >
+                            <Building2 className="w-3.5 h-3.5" /> {docEditor.addLogo ? 'Logo ON' : 'Add Logo'}
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-3">
+                          <div>
+                            <label className="text-[11px] text-slate-600 font-medium">Brightness ({docEditor.brightness}%)</label>
+                            <input
+                              type="range"
+                              min="50"
+                              max="150"
+                              value={docEditor.brightness}
+                              onChange={(e) => setDocEditor({ ...docEditor, brightness: Number(e.target.value) })}
+                              className="w-full"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[11px] text-slate-600 font-medium">Contrast ({docEditor.contrast}%)</label>
+                            <input
+                              type="range"
+                              min="50"
+                              max="160"
+                              value={docEditor.contrast}
+                              onChange={(e) => setDocEditor({ ...docEditor, contrast: Number(e.target.value) })}
+                              className="w-full"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                          <div className="font-semibold text-slate-800 flex items-center gap-1.5">
+                            <Type className="w-3.5 h-3.5 text-indigo-600" /> Add Text / Approval Note
+                          </div>
+                          <div className="grid grid-cols-4 gap-2">
+                            <input
+                              placeholder="Heading / Stamp Text (e.g. APPROVED)"
+                              value={docEditor.overlayHeading}
+                              onChange={(e) => setDocEditor({ ...docEditor, overlayHeading: e.target.value })}
+                              className="col-span-3 border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white"
+                            />
+                            <input
+                              type="color"
+                              value={docEditor.textColor}
+                              onChange={(e) => setDocEditor({ ...docEditor, textColor: e.target.value })}
+                              className="w-full h-8 rounded border border-slate-300 cursor-pointer"
+                            />
+                          </div>
+                          <textarea
+                            rows={2}
+                            placeholder="Additional notes, date, or signatory instructions..."
+                            value={docEditor.overlayNote}
+                            onChange={(e) => setDocEditor({ ...docEditor, overlayNote: e.target.value })}
+                            className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white"
+                          />
+                        </div>
+                      </>
+                    )}
+
+                    <div>
+                      <label className="font-semibold text-slate-700 block mb-1">Client WhatsApp Number (Optional)</label>
+                      <input
+                        placeholder="e.g. 2348012345678"
+                        value={docEditor.recipientPhone}
+                        onChange={(e) => setDocEditor({ ...docEditor, recipientPhone: e.target.value })}
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2">
+                      <button
+                        type="button"
+                        onClick={handleSaveEditedDocumentToVault}
+                        disabled={savingDoc}
+                        className="py-2.5 px-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-semibold flex items-center justify-center gap-1.5"
+                      >
+                        <CheckCircle2 className="w-4 h-4" /> {savingDoc ? 'Saving...' : 'Save to Vault'}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const blob = await getEditedDocumentBlob();
+                          if (!blob) return;
+                          const url = URL.createObjectURL(blob);
+                          const a = document.createElement('a');
+                          a.href = url;
+                          a.download = docEditor.fileKind === 'image' ? 'edited-document.png' : (docEditor.title || 'document.pdf');
+                          a.click();
+                          URL.revokeObjectURL(url);
+                        }}
+                        className="py-2.5 px-3 bg-slate-900 hover:bg-slate-800 text-white rounded-lg font-semibold flex items-center justify-center gap-1.5"
+                      >
+                        <Download className="w-4 h-4" /> Download
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleWhatsAppShareCurrentDoc}
+                        className="py-2.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-semibold flex items-center justify-center gap-1.5 shadow-sm"
+                      >
+                        <Share2 className="w-4 h-4" /> WhatsApp Share
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="xl:col-span-7 bg-white p-6 rounded-xl border border-slate-200 flex flex-col">
+                <div className="flex items-center justify-between pb-3 mb-4 border-b border-slate-200">
+                  <div className="text-xs font-bold text-slate-700">
+                    {docEditor.title ? `Editing: ${docEditor.title} (${docEditor.sourceType})` : 'Document & Image Preview Canvas'}
+                  </div>
+                  {docEditor.rawDataUrl && (
+                    <button
+                      type="button"
+                      onClick={handleWhatsAppShareCurrentDoc}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5"
+                    >
+                      <Share2 className="w-3.5 h-3.5" /> Share Directly on WhatsApp
+                    </button>
+                  )}
+                </div>
+
+                {!docEditor.rawDataUrl ? (
+                  <div className="flex-1 min-h-[360px] rounded-xl border-2 border-dashed border-slate-200 bg-slate-50 flex flex-col items-center justify-center p-8 text-center text-xs text-slate-500">
+                    <FolderOpen className="w-10 h-10 text-slate-400 mb-2" />
+                    <div className="font-bold text-slate-700 text-sm">No Document Loaded Yet</div>
+                    <p className="max-w-sm mt-1">
+                      Select an image from your gallery, pick a PDF/file from your device, or import from Google Drive to stamp, annotate, save, and share on WhatsApp.
+                    </p>
+                  </div>
+                ) : docEditor.fileKind === 'image' ? (
+                  <div className="flex-1 bg-slate-100 rounded-xl p-4 flex items-center justify-center overflow-auto">
+                    <canvas ref={docCanvasRef} className="max-w-full h-auto rounded-lg shadow-md bg-white" />
+                  </div>
+                ) : (
+                  <div className="flex-1 space-y-3">
+                    <iframe
+                      src={docEditor.rawDataUrl}
+                      title="PDF Preview"
+                      className="w-full h-[460px] rounded-xl border border-slate-200"
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* EXECUTIVE DASHBOARD */}
         {activeTab === 'dashboard' && (
           <div className="space-y-6">
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
               <div className="bg-white p-5 rounded-xl border border-slate-200">
-                <div className="text-xs font-medium text-slate-500">Paid Revenue</div>
-                <div className="text-2xl font-bold text-slate-900 mt-1">{formatMoney(kpis.paidRev, activeTenant.defaultCurrency)}</div>
+                <div className="text-xs font-medium text-slate-500">Total Booked Income</div>
+                <div className="text-2xl font-bold text-slate-900 mt-1">{formatMoney(kpis.totalIncome, activeTenant.defaultCurrency)}</div>
                 <div className="text-[11px] text-emerald-600 mt-1">Net Operating Profit: {formatMoney(kpis.netProfit, activeTenant.defaultCurrency)}</div>
               </div>
               <div className="bg-white p-5 rounded-xl border border-slate-200">
@@ -1276,20 +2767,20 @@ export default function App() {
                 <div className="text-[11px] text-slate-500 mt-1">Open Quotes: {formatMoney(kpis.openQuotesVal, activeTenant.defaultCurrency)}</div>
               </div>
               <div className="bg-white p-5 rounded-xl border border-slate-200">
-                <div className="text-xs font-medium text-slate-500">ERP Operating Expenses</div>
+                <div className="text-xs font-medium text-slate-500">Operating Expenses</div>
                 <div className="text-2xl font-bold text-slate-900 mt-1">{formatMoney(kpis.totalExpenses, activeTenant.defaultCurrency)}</div>
                 <div className="text-[11px] text-slate-500 mt-1">{tenantData.catalog.length} Catalog SKUs • {kpis.lowStock} Low Stock</div>
               </div>
               <div className="bg-white p-5 rounded-xl border border-slate-200">
-                <div className="text-xs font-medium text-slate-500">ERM Governance & Plans</div>
-                <div className="text-2xl font-bold text-indigo-600 mt-1">{tenantData.plans.length} Plans</div>
-                <div className="text-[11px] text-rose-600 mt-1">{kpis.highRisks} High Risks • {tenantData.compliance.filter((c) => c.status !== 'Compliant').length} Pending Filings</div>
+                <div className="text-xs font-medium text-slate-500">Live Orders & Plans</div>
+                <div className="text-2xl font-bold text-indigo-600 mt-1">{kpis.activeOrders} Active Orders</div>
+                <div className="text-[11px] text-rose-600 mt-1">{tenantData.plans.length} Plans • {kpis.highRisks} High Risks</div>
               </div>
             </div>
 
             <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
               <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-                <h2 className="font-semibold text-sm text-slate-900">Recent Invoices</h2>
+                <h2 className="font-semibold text-sm text-slate-900">Recent Invoices & Payment Reminders</h2>
                 <span className="text-xs text-slate-500">
                   {tenantData.invoices.length} {Number.isFinite(activeLimits.maxInvoices) ? `/ ${activeLimits.maxInvoices} limit` : 'total records'}
                 </span>
@@ -1308,7 +2799,7 @@ export default function App() {
                         <th className="px-5 py-3">Due Date</th>
                         <th className="px-5 py-3">Amount</th>
                         <th className="px-5 py-3">Status</th>
-                        <th className="px-5 py-3 text-right">Action</th>
+                        <th className="px-5 py-3 text-right">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -1328,7 +2819,19 @@ export default function App() {
                               {inv.status}
                             </span>
                           </td>
-                          <td className="px-5 py-3 text-right">
+                          <td className="px-5 py-3 text-right space-x-3">
+                            <button
+                              onClick={() =>
+                                shareDirectlyToWhatsApp({
+                                  text: inv.status === 'Paid'
+                                    ? `*PAYMENT RECEIPT — ${inv.invoiceNumber}*\nThank you ${inv.clientCompany}! Payment of *${formatMoney(inv.totalAmount, inv.currency)}* has been received by *${activeTenant.legalName}*.`
+                                    : `*FRIENDLY PAYMENT REMINDER — ${inv.invoiceNumber}*\nHello ${inv.clientCompany}, your invoice of *${formatMoney(inv.totalAmount, inv.currency)}* from *${activeTenant.legalName}* is due on ${inv.dueDate}.${inv.bankName ? `\n\nPrimary Bank: ${inv.bankName} — ${inv.accountName} (${inv.accountNumber})` : ''}${inv.intlAccountNumberOrLink ? `\n${inv.intlAccountLabel}: ${inv.intlBankOrProvider} (${inv.intlAccountNumberOrLink})` : ''}`,
+                                })
+                              }
+                              className="text-emerald-600 hover:underline font-semibold inline-flex items-center gap-1"
+                            >
+                              <BellRing className="w-3 h-3" /> {inv.status === 'Paid' ? 'Send Receipt' : 'Remind on WhatsApp'}
+                            </button>
                             <button
                               onClick={() => {
                                 updateTenantData((c) => ({
@@ -1353,18 +2856,30 @@ export default function App() {
           </div>
         )}
 
+        {/* QUOTES TAB */}
         {activeTab === 'quotes' && (
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
             <div className="bg-white p-6 rounded-xl border border-slate-200 space-y-4">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="font-bold text-base">Auto Quote & Proposal Builder</h2>
-                <button
-                  onClick={handleGenerateAiQuoteScope}
-                  disabled={aiQuoteLoading}
-                  className="px-3 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-semibold flex items-center gap-1.5 hover:bg-indigo-100"
-                >
-                  <Sparkles className="w-3.5 h-3.5" /> {aiQuoteLoading ? 'Drafting...' : 'AI Draft Scope'}
-                </button>
+                <div className="flex items-center gap-2">
+                  <select
+                    value={quoteForm.theme}
+                    onChange={(e) => setQuoteForm({ ...quoteForm, theme: e.target.value })}
+                    className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-semibold"
+                  >
+                    {Object.values(DOC_THEMES).map((th) => (
+                      <option key={th.id} value={th.id}>Theme: {th.label}</option>
+                    ))}
+                  </select>
+                  <button
+                    onClick={handleGenerateAiQuoteScope}
+                    disabled={aiQuoteLoading}
+                    className="px-3 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-semibold flex items-center gap-1.5 hover:bg-indigo-100"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" /> {aiQuoteLoading ? 'Drafting...' : 'AI Draft Scope'}
+                  </button>
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3 text-xs">
@@ -1416,24 +2931,6 @@ export default function App() {
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold text-slate-700">Line Items</span>
-                  {tenantData.catalog.length > 0 && (
-                    <select
-                      onChange={(e) => {
-                        const cat = tenantData.catalog.find((x) => x.id === e.target.value);
-                        if (cat) {
-                          setQuoteForm((p) => ({
-                            ...p,
-                            items: [...p.items, { id: `qi-${Date.now()}`, catalogId: cat.id, description: cat.name, qty: 1, rate: Number(cat.unitPrice) }],
-                          }));
-                        }
-                        e.target.value = '';
-                      }}
-                      className="text-xs border border-slate-300 rounded px-2 py-1"
-                    >
-                      <option value="">+ Insert ERP Item</option>
-                      {tenantData.catalog.map((c) => <option key={c.id} value={c.id}>{c.name} ({formatMoney(c.unitPrice, quoteForm.currency)})</option>)}
-                    </select>
-                  )}
                 </div>
 
                 {quoteForm.items.map((item, idx) => (
@@ -1510,6 +3007,16 @@ export default function App() {
                 <button onClick={() => window.print()} className="px-4 py-2 bg-slate-900 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5">
                   <Printer className="w-3.5 h-3.5" /> Print / PDF
                 </button>
+                <button
+                  onClick={() =>
+                    shareDirectlyToWhatsApp({
+                      text: `*QUOTATION ${quoteForm.quoteNumber}* from *${activeTenant.legalName}*\nPrepared For: ${quoteForm.clientCompany || quoteForm.clientName || 'Client'}\nTotal Estimate: *${formatMoney(quoteTotals.total, quoteForm.currency)}*\nValid Until: ${quoteForm.validUntil}`,
+                    })
+                  }
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5"
+                >
+                  <Share2 className="w-3.5 h-3.5" /> Share on WhatsApp
+                </button>
               </div>
 
               {tenantData.quotes.length > 0 && (
@@ -1532,27 +3039,27 @@ export default function App() {
               )}
             </div>
 
-            <div id="printable-document" className="bg-white p-8 rounded-xl border border-slate-200 shadow-sm relative overflow-hidden">
+            <div id="printable-document" className="bg-white text-slate-900 p-8 rounded-xl border border-slate-200 shadow-sm relative overflow-hidden">
               <DocumentWatermark />
               <div className="relative z-10">
-                <div className="flex justify-between items-start border-b border-slate-200 pb-5">
+                <div className={`flex justify-between items-start border-b border-slate-200 pb-5 ${activeQuoteTheme.headerBg}`}>
                   <div>
                     {activeTenant.logoUrl && (
                       <img
                         src={activeTenant.logoUrl}
                         alt={activeTenant.legalName}
-                        className="h-14 w-auto object-contain mb-2"
+                        className="h-14 w-auto object-contain mb-2 bg-white rounded p-0.5"
                       />
                     )}
-                    <div className="text-lg font-black text-slate-900">{activeTenant.legalName}</div>
-                    {activeTenant.rcNumber && <div className="text-xs text-slate-500">{activeTenant.rcNumber}</div>}
-                    <div className="text-xs text-slate-500">{activeTenant.address}</div>
-                    <div className="text-xs text-slate-500">{activeTenant.email}</div>
+                    <div className={`text-lg font-black ${activeQuoteTheme.headerText}`}>{activeTenant.legalName}</div>
+                    {activeTenant.rcNumber && <div className="text-xs opacity-75">{activeTenant.rcNumber}</div>}
+                    <div className="text-xs opacity-75">{activeTenant.address}</div>
+                    <div className="text-xs opacity-75">{activeTenant.email}</div>
                   </div>
                   <div className="text-right">
-                    <div className="text-xl font-black text-indigo-600">QUOTATION</div>
-                    <div className="text-xs font-semibold text-slate-700 mt-1">{quoteForm.quoteNumber}</div>
-                    <div className="text-xs text-slate-500">Valid Until: {quoteForm.validUntil}</div>
+                    <div className={`text-xl font-black ${activeQuoteTheme.id === 'teal' ? 'text-teal-300' : activeQuoteTheme.accentText}`}>QUOTATION</div>
+                    <div className="text-xs font-semibold mt-1">{quoteForm.quoteNumber}</div>
+                    <div className="text-xs opacity-75">Valid Until: {quoteForm.validUntil}</div>
                   </div>
                 </div>
 
@@ -1575,7 +3082,7 @@ export default function App() {
 
                 <table className="w-full text-left text-xs mt-5 border-collapse">
                   <thead>
-                    <tr className="border-b-2 border-slate-900 text-slate-700">
+                    <tr className={`border-b-2 ${activeQuoteTheme.borderAccent} text-slate-700`}>
                       <th className="py-2">Description</th>
                       <th className="py-2 text-right">Qty</th>
                       <th className="py-2 text-right">Rate</th>
@@ -1601,7 +3108,7 @@ export default function App() {
                       <div className="flex justify-between text-emerald-700"><span>Discount:</span><span>-{formatMoney(quoteForm.discount, quoteForm.currency)}</span></div>
                     )}
                     <div className="flex justify-between"><span>VAT ({quoteForm.vatRate}%):</span><span>{formatMoney(quoteTotals.vatAmount, quoteForm.currency)}</span></div>
-                    <div className="flex justify-between font-black text-sm border-t border-slate-900 pt-1.5">
+                    <div className={`flex justify-between font-black text-sm border-t ${activeQuoteTheme.borderAccent} pt-1.5`}>
                       <span>Total Estimate:</span><span>{formatMoney(quoteTotals.total, quoteForm.currency)}</span>
                     </div>
                   </div>
@@ -1626,16 +3133,28 @@ export default function App() {
           </div>
         )}
 
+        {/* INVOICES TAB (MULTIPLE PERMANENT ACCOUNTS + STATIC QR CODE) */}
         {activeTab === 'invoices' && (
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
             <div className="bg-white p-6 rounded-xl border border-slate-200 space-y-4">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="font-bold text-base">Company Tax Invoice Generator</h2>
-                {Number.isFinite(activeLimits.maxInvoices) && (
-                  <span className="text-[11px] font-semibold text-amber-700 bg-amber-50 px-2.5 py-1 rounded">
-                    {tenantData.invoices.length} / {activeLimits.maxInvoices} Invoices Used
-                  </span>
-                )}
+                <div className="flex items-center gap-2">
+                  <select
+                    value={invForm.theme}
+                    onChange={(e) => setInvForm({ ...invForm, theme: e.target.value })}
+                    className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-semibold"
+                  >
+                    {Object.values(DOC_THEMES).map((th) => (
+                      <option key={th.id} value={th.id}>Theme: {th.label}</option>
+                    ))}
+                  </select>
+                  {Number.isFinite(activeLimits.maxInvoices) && (
+                    <span className="text-[11px] font-semibold text-amber-700 bg-amber-50 px-2.5 py-1 rounded">
+                      {tenantData.invoices.length} / {activeLimits.maxInvoices}
+                    </span>
+                  )}
+                </div>
               </div>
               <div className="grid grid-cols-2 gap-3 text-xs">
                 <div>
@@ -1681,24 +3200,6 @@ export default function App() {
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold text-slate-700">Billed Items</span>
-                  {tenantData.catalog.length > 0 && (
-                    <select
-                      onChange={(e) => {
-                        const cat = tenantData.catalog.find((x) => x.id === e.target.value);
-                        if (cat) {
-                          setInvForm((p) => ({
-                            ...p,
-                            items: [...p.items, { id: `ii-${Date.now()}`, catalogId: cat.id, description: cat.name, qty: 1, rate: Number(cat.unitPrice) }],
-                          }));
-                        }
-                        e.target.value = '';
-                      }}
-                      className="text-xs border border-slate-300 rounded px-2 py-1"
-                    >
-                      <option value="">+ Insert ERP Item</option>
-                      {tenantData.catalog.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.itemType === 'Product' ? `${c.stockQty} in stock` : 'Service'})</option>)}
-                    </select>
-                  )}
                 </div>
                 {invForm.items.map((item, idx) => (
                   <div key={item.id} className="grid grid-cols-12 gap-2 items-center">
@@ -1767,87 +3268,145 @@ export default function App() {
                 </div>
               </div>
 
+              {/* MULTIPLE PERMANENT PAYMENT ACCOUNTS SECTION */}
               <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3 text-xs">
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="font-semibold text-slate-700 block mb-1">Payment Method / Gateway</label>
-                    <select value={invForm.paymentGateway} onChange={(e) => setInvForm({ ...invForm, paymentGateway: e.target.value })} className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5">
-                      <option value="Direct Bank Transfer">Direct Bank Transfer</option>
-                      <option value="Paystack">Paystack</option>
-                      <option value="Flutterwave">Flutterwave</option>
-                    </select>
-                  </div>
-                  {invForm.paymentGateway !== 'Direct Bank Transfer' && (
-                    <div>
-                      <label className="font-semibold text-slate-700 block mb-1">Checkout Payment URL</label>
-                      <input value={invForm.paymentLink} onChange={(e) => setInvForm({ ...invForm, paymentLink: e.target.value })} placeholder="https://paystack.com/pay/..." className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5" />
+                <div className="font-bold text-slate-900">1. Primary Corporate Bank Account</div>
+                <div className="grid grid-cols-3 gap-2">
+                  <input
+                    value={invForm.bankName}
+                    onChange={(e) => setInvForm({ ...invForm, bankName: e.target.value })}
+                    placeholder="Bank Name (e.g. Zenith)"
+                    className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5"
+                  />
+                  <input
+                    value={invForm.accountName}
+                    onChange={(e) => setInvForm({ ...invForm, accountName: e.target.value })}
+                    placeholder="Account Name"
+                    className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5"
+                  />
+                  <input
+                    value={invForm.accountNumber}
+                    onChange={(e) => setInvForm({ ...invForm, accountNumber: e.target.value })}
+                    placeholder="Account No / NUBAN"
+                    className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5"
+                  />
+                </div>
+
+                <div className="pt-2 border-t border-slate-200 space-y-2">
+                  <label className="flex items-center gap-2 font-bold text-slate-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={invForm.showIntlAccount}
+                      onChange={(e) => setInvForm({ ...invForm, showIntlAccount: e.target.checked })}
+                    />
+                    Include Account 2 (International / Flutterwave / Paystack Permanent Account)
+                  </label>
+                  {invForm.showIntlAccount && (
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        value={invForm.intlAccountLabel}
+                        onChange={(e) => setInvForm({ ...invForm, intlAccountLabel: e.target.value })}
+                        placeholder="Section Label (e.g. USD / International Account)"
+                        className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5"
+                      />
+                      <input
+                        value={invForm.intlBankOrProvider}
+                        onChange={(e) => setInvForm({ ...invForm, intlBankOrProvider: e.target.value })}
+                        placeholder="Bank / Flutterwave / Paystack"
+                        className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5"
+                      />
+                      <input
+                        value={invForm.intlAccountName}
+                        onChange={(e) => setInvForm({ ...invForm, intlAccountName: e.target.value })}
+                        placeholder="Beneficiary Account Name"
+                        className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5"
+                      />
+                      <input
+                        value={invForm.intlAccountNumberOrLink}
+                        onChange={(e) => setInvForm({ ...invForm, intlAccountNumberOrLink: e.target.value })}
+                        placeholder="Account No / IBAN / Permanent Link"
+                        className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5"
+                      />
                     </div>
                   )}
                 </div>
 
-                <div className="grid grid-cols-3 gap-2.5 pt-2 border-t border-slate-200">
-                  <div>
-                    <label className="font-semibold text-slate-700 block mb-1">Corporate Bank Name</label>
+                <div className="pt-2 border-t border-slate-200 space-y-2">
+                  <label className="flex items-center gap-2 font-bold text-slate-800 cursor-pointer">
                     <input
-                      value={invForm.bankName}
-                      onChange={(e) => setInvForm({ ...invForm, bankName: e.target.value })}
-                      placeholder="e.g. Zenith / GTBank"
-                      className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5"
+                      type="checkbox"
+                      checked={invForm.showExtraAccount}
+                      onChange={(e) => setInvForm({ ...invForm, showExtraAccount: e.target.checked })}
                     />
-                  </div>
-                  <div>
-                    <label className="font-semibold text-slate-700 block mb-1">Account Name</label>
-                    <input
-                      value={invForm.accountName}
-                      onChange={(e) => setInvForm({ ...invForm, accountName: e.target.value })}
-                      placeholder="Company Account Name"
-                      className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5"
-                    />
-                  </div>
-                  <div>
-                    <label className="font-semibold text-slate-700 block mb-1">Account Number</label>
-                    <input
-                      value={invForm.accountNumber}
-                      onChange={(e) => setInvForm({ ...invForm, accountNumber: e.target.value })}
-                      placeholder="10-digit NUBAN"
-                      className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5"
-                    />
-                  </div>
+                    Include Account 3 (Additional Settlement Bank Account)
+                  </label>
+                  {invForm.showExtraAccount && (
+                    <div className="grid grid-cols-3 gap-2">
+                      <input
+                        value={invForm.extraBankName}
+                        onChange={(e) => setInvForm({ ...invForm, extraBankName: e.target.value })}
+                        placeholder="Bank / Provider"
+                        className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5"
+                      />
+                      <input
+                        value={invForm.extraAccountName}
+                        onChange={(e) => setInvForm({ ...invForm, extraAccountName: e.target.value })}
+                        placeholder="Account Name"
+                        className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5"
+                      />
+                      <input
+                        value={invForm.extraAccountNumber}
+                        onChange={(e) => setInvForm({ ...invForm, extraAccountNumber: e.target.value })}
+                        placeholder="Account Number"
+                        className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5"
+                      />
+                    </div>
+                  )}
                 </div>
               </div>
 
-              <div className="flex gap-2 pt-2">
+              <div className="flex flex-wrap gap-2 pt-2">
                 <button onClick={handleSaveInvoice} className="px-4 py-2 bg-indigo-600 text-white rounded-lg text-xs font-semibold hover:bg-indigo-700">
                   Issue & Save Invoice
                 </button>
                 <button onClick={() => window.print()} className="px-4 py-2 bg-slate-900 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5">
                   <Printer className="w-3.5 h-3.5" /> Print / Export PDF
                 </button>
+                <button
+                  onClick={() =>
+                    shareDirectlyToWhatsApp({
+                      text: `*INVOICE ${invForm.invoiceNumber}* from *${activeTenant.legalName}*\nBill To: ${invForm.clientCompany || invForm.clientName || 'Client'}\nTotal Due: *${formatMoney(invTotals.total, invForm.currency)}*\nDue Date: ${invForm.dueDate}${invForm.bankName ? `\n\nPrimary Bank: ${invForm.bankName} — ${invForm.accountName} (${invForm.accountNumber})` : ''}${invForm.showIntlAccount && invForm.intlAccountNumberOrLink ? `\n${invForm.intlAccountLabel}: ${invForm.intlBankOrProvider} — ${invForm.intlAccountNumberOrLink}` : ''}`,
+                    })
+                  }
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5"
+                >
+                  <Share2 className="w-3.5 h-3.5" /> Share on WhatsApp
+                </button>
               </div>
             </div>
 
-            <div id="printable-document" className="bg-white p-8 rounded-xl border border-slate-200 shadow-sm relative overflow-hidden">
+            <div id="printable-document" className="bg-white text-slate-900 p-8 rounded-xl border border-slate-200 shadow-sm relative overflow-hidden">
               <DocumentWatermark />
               <div className="relative z-10">
-                <div className="flex justify-between items-start border-b border-slate-200 pb-5">
+                <div className={`flex justify-between items-start border-b border-slate-200 pb-5 ${activeInvTheme.headerBg}`}>
                   <div>
                     {activeTenant.logoUrl && (
                       <img
                         src={activeTenant.logoUrl}
                         alt={activeTenant.legalName}
-                        className="h-14 w-auto object-contain mb-2"
+                        className="h-14 w-auto object-contain mb-2 bg-white rounded p-0.5"
                       />
                     )}
-                    <div className="text-lg font-black text-slate-900">{activeTenant.legalName}</div>
-                    {activeTenant.rcNumber && <div className="text-xs text-slate-500">{activeTenant.rcNumber} {activeTenant.tin ? `• TIN: ${activeTenant.tin}` : ''}</div>}
-                    <div className="text-xs text-slate-500">{activeTenant.address}</div>
-                    <div className="text-xs text-slate-500">{activeTenant.email}</div>
+                    <div className={`text-lg font-black ${activeInvTheme.headerText}`}>{activeTenant.legalName}</div>
+                    {activeTenant.rcNumber && <div className="text-xs opacity-75">{activeTenant.rcNumber} {activeTenant.tin ? `• TIN: ${activeTenant.tin}` : ''}</div>}
+                    <div className="text-xs opacity-75">{activeTenant.address}</div>
+                    <div className="text-xs opacity-75">{activeTenant.email}</div>
                   </div>
                   <div className="text-right">
-                    <div className="text-xl font-black text-slate-900">INVOICE</div>
-                    <div className="text-xs font-semibold text-indigo-600 mt-1">{invForm.invoiceNumber}</div>
-                    <div className="text-xs text-slate-500">Issued: {invForm.issueDate}</div>
-                    <div className="text-xs text-slate-500">Due: {invForm.dueDate}</div>
+                    <div className={`text-xl font-black ${activeInvTheme.id === 'teal' ? 'text-teal-300' : activeInvTheme.accentText}`}>INVOICE</div>
+                    <div className="text-xs font-semibold mt-1">{invForm.invoiceNumber}</div>
+                    <div className="text-xs opacity-75">Issued: {invForm.issueDate}</div>
+                    <div className="text-xs opacity-75">Due: {invForm.dueDate}</div>
                   </div>
                 </div>
 
@@ -1863,7 +3422,7 @@ export default function App() {
 
                 <table className="w-full text-left text-xs mt-6 border-collapse">
                   <thead>
-                    <tr className="border-b-2 border-slate-900 text-slate-700">
+                    <tr className={`border-b-2 ${activeInvTheme.borderAccent} text-slate-700`}>
                       <th className="py-2">Description</th>
                       <th className="py-2 text-right">Qty</th>
                       <th className="py-2 text-right">Rate</th>
@@ -1882,30 +3441,53 @@ export default function App() {
                   </tbody>
                 </table>
 
-                <div className="mt-6 flex justify-between items-start gap-6">
-                  <div className="text-xs text-slate-600 space-y-2 max-w-xs">
+                <div className="mt-6 flex justify-between items-start gap-4">
+                  <div className="text-xs text-slate-600 space-y-2 flex-1">
                     {(invForm.bankName || invForm.accountNumber) && (
-                      <div className="p-3 rounded-lg bg-slate-50/90 border border-slate-200">
-                        <div className="font-bold text-slate-900 mb-1">Corporate Bank Account Details</div>
-                        {invForm.bankName && <div><span className="text-slate-500">Bank:</span> <span className="font-semibold">{invForm.bankName}</span></div>}
-                        {invForm.accountName && <div><span className="text-slate-500">Account Name:</span> <span className="font-semibold">{invForm.accountName}</span></div>}
-                        {invForm.accountNumber && <div><span className="text-slate-500">Account No:</span> <span className="font-bold text-slate-900">{invForm.accountNumber}</span></div>}
+                      <div className="p-2.5 rounded-lg bg-slate-50/90 border border-slate-200">
+                        <div className="font-bold text-slate-900">Primary Corporate Account</div>
+                        {invForm.bankName && <div>Bank: <span className="font-semibold">{invForm.bankName}</span></div>}
+                        {invForm.accountName && <div>Account Name: <span className="font-semibold">{invForm.accountName}</span></div>}
+                        {invForm.accountNumber && <div>Account No: <span className="font-bold text-slate-900">{invForm.accountNumber}</span></div>}
                       </div>
                     )}
-                    {invForm.paymentLink && invForm.paymentGateway !== 'Direct Bank Transfer' && (
-                      <div className="text-indigo-600 font-medium break-all">
-                        Pay Online ({invForm.paymentGateway}): {invForm.paymentLink}
+
+                    {invForm.showIntlAccount && (invForm.intlBankOrProvider || invForm.intlAccountNumberOrLink) && (
+                      <div className="p-2.5 rounded-lg bg-slate-50/90 border border-slate-200">
+                        <div className="font-bold text-slate-900">{invForm.intlAccountLabel}</div>
+                        {invForm.intlBankOrProvider && <div>Provider / Bank: <span className="font-semibold">{invForm.intlBankOrProvider}</span></div>}
+                        {invForm.intlAccountName && <div>Account Name: <span className="font-semibold">{invForm.intlAccountName}</span></div>}
+                        {invForm.intlAccountNumberOrLink && <div className="break-all">Account / Link: <span className="font-bold text-slate-900">{invForm.intlAccountNumberOrLink}</span></div>}
+                      </div>
+                    )}
+
+                    {invForm.showExtraAccount && (invForm.extraBankName || invForm.extraAccountNumber) && (
+                      <div className="p-2.5 rounded-lg bg-slate-50/90 border border-slate-200">
+                        <div className="font-bold text-slate-900">{invForm.extraAccountLabel}</div>
+                        {invForm.extraBankName && <div>Bank: <span className="font-semibold">{invForm.extraBankName}</span></div>}
+                        {invForm.extraAccountName && <div>Account Name: <span className="font-semibold">{invForm.extraAccountName}</span></div>}
+                        {invForm.extraAccountNumber && <div>Account No: <span className="font-bold text-slate-900">{invForm.extraAccountNumber}</span></div>}
+                      </div>
+                    )}
+
+                    {activeTenant.paymentQrUrl && (
+                      <div className="inline-flex items-center gap-2.5 p-2 rounded-lg border border-slate-200 bg-white">
+                        <img src={activeTenant.paymentQrUrl} alt="Scan to Pay QR" className="w-16 h-16 object-contain" />
+                        <div className="text-[11px]">
+                          <div className="font-bold text-slate-900">Scan to Pay</div>
+                          <div className="text-slate-500">Official Payment QR</div>
+                        </div>
                       </div>
                     )}
                   </div>
 
-                  <div className="w-60 space-y-1.5 text-xs">
+                  <div className="w-56 space-y-1.5 text-xs shrink-0">
                     <div className="flex justify-between"><span>Subtotal:</span><span>{formatMoney(invTotals.subtotal, invForm.currency)}</span></div>
                     {Number(invForm.discount) > 0 && (
                       <div className="flex justify-between text-emerald-700"><span>Discount:</span><span>-{formatMoney(invForm.discount, invForm.currency)}</span></div>
                     )}
                     <div className="flex justify-between"><span>VAT ({invForm.vatRate}%):</span><span>{formatMoney(invTotals.vatAmount, invForm.currency)}</span></div>
-                    <div className="flex justify-between font-black text-sm border-t border-slate-900 pt-1.5">
+                    <div className={`flex justify-between font-black text-sm border-t ${activeInvTheme.borderAccent} pt-1.5`}>
                       <span>Total Due:</span><span>{formatMoney(invTotals.total, invForm.currency)}</span>
                     </div>
                   </div>
@@ -1930,6 +3512,7 @@ export default function App() {
           </div>
         )}
 
+        {/* AI BUSINESS PLAN STUDIO */}
         {activeTab === 'plans' && (
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
             <div className="xl:col-span-4 bg-white p-6 rounded-xl border border-slate-200 space-y-3 h-fit">
@@ -1944,6 +3527,23 @@ export default function App() {
                 )}
               </div>
               <div className="text-xs space-y-3">
+                <div>
+                  <label className="font-medium text-slate-600 block mb-1 flex items-center gap-1">
+                    <Palette className="w-3.5 h-3.5 text-indigo-600" /> Presentation Theme
+                  </label>
+                  <select
+                    value={planIntake.theme}
+                    onChange={(e) => {
+                      setPlanIntake({ ...planIntake, theme: e.target.value });
+                      if (activePlan) setActivePlan({ ...activePlan, theme: e.target.value });
+                    }}
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 font-semibold"
+                  >
+                    {Object.values(DOC_THEMES).map((th) => (
+                      <option key={th.id} value={th.id}>{th.label}</option>
+                    ))}
+                  </select>
+                </div>
                 <div>
                   <label className="font-medium text-slate-600 block mb-1">Client Business Name *</label>
                   <input value={planIntake.businessName} onChange={(e) => setPlanIntake({ ...planIntake, businessName: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2" />
@@ -1979,31 +3579,43 @@ export default function App() {
             <div className="xl:col-span-8">
               {!activePlan ? (
                 <div className="bg-white p-12 rounded-xl border border-slate-200 text-center text-xs text-slate-500">
-                  Enter client business details on the left to generate a 6-section strategic business plan with a 3-Year P&L projection table.
+                  Choose a presentation theme and enter client business details on the left to generate a 6-section strategic business plan with a 3-Year P&L projection table.
                 </div>
               ) : (
-                <div id="printable-document" className="bg-white p-8 rounded-xl border border-slate-200 space-y-6 relative overflow-hidden">
+                <div id="printable-document" className="bg-white text-slate-900 p-8 rounded-xl border border-slate-200 space-y-6 relative overflow-hidden">
                   <DocumentWatermark />
                   <div className="relative z-10 space-y-6">
-                    <div className="flex items-center justify-between border-b border-slate-200 pb-4">
+                    <div className={`flex items-center justify-between border-b border-slate-200 pb-4 ${activePlanTheme.headerBg}`}>
                       <div>
                         {activeTenant.logoUrl && (
                           <img
                             src={activeTenant.logoUrl}
                             alt={activeTenant.legalName}
-                            className="h-12 w-auto object-contain mb-2"
+                            className="h-12 w-auto object-contain mb-2 bg-white rounded p-0.5"
                           />
                         )}
-                        <div className="text-[11px] font-bold uppercase text-indigo-600">Prepared by {activeTenant.legalName}</div>
-                        <h2 className="text-2xl font-black text-slate-900 mt-0.5">{activePlan.businessName}</h2>
-                        <div className="text-xs text-slate-500">{activePlan.industry} • {activePlan.location}</div>
+                        <div className={`text-[11px] font-bold uppercase ${activePlanTheme.id === 'teal' ? 'text-teal-300' : activePlanTheme.accentText}`}>
+                          Prepared by {activeTenant.legalName}
+                        </div>
+                        <h2 className={`text-2xl font-black mt-0.5 ${activePlanTheme.headerText}`}>{activePlan.businessName}</h2>
+                        <div className="text-xs opacity-75">{activePlan.industry} • {activePlan.location}</div>
                       </div>
                       <div className="flex gap-2">
-                        <button onClick={() => setPlanViewMode(planViewMode === 'edit' ? 'preview' : 'edit')} className="px-3 py-1.5 border border-slate-300 rounded-lg text-xs font-semibold">
+                        <button onClick={() => setPlanViewMode(planViewMode === 'edit' ? 'preview' : 'edit')} className="px-3 py-1.5 bg-white text-slate-900 border border-slate-300 rounded-lg text-xs font-semibold">
                           {planViewMode === 'edit' ? 'Document View' : 'Edit Sections'}
                         </button>
                         <button onClick={() => window.print()} className="px-3 py-1.5 bg-slate-900 text-white rounded-lg text-xs font-semibold flex items-center gap-1">
                           <Printer className="w-3.5 h-3.5" /> PDF
+                        </button>
+                        <button
+                          onClick={() =>
+                            shareDirectlyToWhatsApp({
+                              text: `*BUSINESS PLAN: ${activePlan.businessName}* (${activePlan.industry})\nPrepared by ${activeTenant.legalName}\n\n${activePlan.sections.executiveSummary}`,
+                            })
+                          }
+                          className="px-3 py-1.5 bg-emerald-600 text-white rounded-lg text-xs font-semibold flex items-center gap-1"
+                        >
+                          <Share2 className="w-3.5 h-3.5" /> WhatsApp
                         </button>
                       </div>
                     </div>
@@ -2017,7 +3629,7 @@ export default function App() {
                       ['financialNarrative', '6. Financial Assumptions'],
                     ].map(([key, title]) => (
                       <div key={key} className="space-y-1.5">
-                        <h3 className="font-bold text-sm text-slate-900">{title}</h3>
+                        <h3 className={`font-bold text-sm ${activePlanTheme.accentText}`}>{title}</h3>
                         {planViewMode === 'edit' ? (
                           <textarea
                             rows={3}
@@ -2032,7 +3644,7 @@ export default function App() {
                     ))}
 
                     <div>
-                      <h3 className="font-bold text-sm text-slate-900 mb-2">7. 3-Year Profit & Loss Projection ({activePlan.currency})</h3>
+                      <h3 className={`font-bold text-sm mb-2 ${activePlanTheme.accentText}`}>7. 3-Year Profit & Loss Projection ({activePlan.currency})</h3>
                       <table className="w-full text-left text-xs border border-slate-200">
                         <thead className="bg-slate-100">
                           <tr>
@@ -2066,6 +3678,7 @@ export default function App() {
           </div>
         )}
 
+        {/* ERP TAB */}
         {activeTab === 'erp' && (
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
             <div className="bg-white p-6 rounded-xl border border-slate-200 space-y-4">
@@ -2129,7 +3742,16 @@ export default function App() {
             </div>
 
             <div className="bg-white p-6 rounded-xl border border-slate-200 space-y-4">
-              <h2 className="font-bold text-base">ERP Operating Expense Ledger</h2>
+              <div className="flex items-center justify-between">
+                <h2 className="font-bold text-base">ERP Operating Expense Ledger</h2>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('bookkeeping')}
+                  className="text-xs font-semibold text-emerald-600 hover:underline flex items-center gap-1"
+                >
+                  <ScanLine className="w-3.5 h-3.5" /> Scan Receipt Instead →
+                </button>
+              </div>
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -2169,6 +3791,7 @@ export default function App() {
           </div>
         )}
 
+        {/* ERM TAB */}
         {activeTab === 'erm' && (
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
             <div className="bg-white p-6 rounded-xl border border-slate-200 space-y-4">
@@ -2272,6 +3895,7 @@ export default function App() {
           </div>
         )}
 
+        {/* CLIENTS TAB */}
         {activeTab === 'clients' && (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <form
@@ -2289,7 +3913,7 @@ export default function App() {
               <input placeholder="Client Company Name" value={newClient.company} onChange={(e) => setNewClient({ ...newClient, company: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2" />
               <input placeholder="RC Number / TIN" value={newClient.rcOrTin} onChange={(e) => setNewClient({ ...newClient, rcOrTin: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2" />
               <input type="email" placeholder="Email" value={newClient.email} onChange={(e) => setNewClient({ ...newClient, email: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2" />
-              <input placeholder="Phone" value={newClient.phone} onChange={(e) => setNewClient({ ...newClient, phone: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2" />
+              <input placeholder="Phone / WhatsApp" value={newClient.phone} onChange={(e) => setNewClient({ ...newClient, phone: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2" />
               <input placeholder="Address" value={newClient.address} onChange={(e) => setNewClient({ ...newClient, address: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2" />
               <button type="submit" className="w-full py-2 bg-indigo-600 text-white rounded-lg font-semibold">Save Client</button>
             </form>
@@ -2334,6 +3958,7 @@ export default function App() {
           </div>
         )}
 
+        {/* DEVELOPERS TAB */}
         {activeTab === 'developers' && (
           <div className="max-w-3xl bg-white p-6 rounded-xl border border-slate-200 space-y-5 text-xs">
             <div>
@@ -2343,12 +3968,6 @@ export default function App() {
               <p className="text-slate-500 mt-1">
                 Generate scoped API credentials so external apps, POS systems, or client developers can push/pull invoices and clients for <span className="font-semibold text-slate-700">{activeTenant.legalName}</span>.
               </p>
-            </div>
-
-            <div className="p-4 rounded-xl bg-slate-900 text-slate-200 space-y-2 font-mono text-[11px]">
-              <div className="text-indigo-400 font-semibold">Supabase REST Base Endpoint:</div>
-              <div>{sbConfig.url ? `${sbConfig.url}/rest/v1/invoices` : 'https://<your-project>.supabase.co/rest/v1/invoices'}</div>
-              <div className="text-slate-400 pt-1">Headers: apikey: &lt;PUBLISHABLE_KEY&gt; | Authorization: Bearer &lt;SESSION_TOKEN&gt;</div>
             </div>
 
             <form
@@ -2382,47 +4001,44 @@ export default function App() {
             </form>
 
             <div className="divide-y divide-slate-100">
-              {(tenantData.apiKeys || []).length === 0 ? (
-                <div className="py-6 text-center text-slate-500">No developer API keys created yet for this workspace.</div>
-              ) : (
-                tenantData.apiKeys.map((k) => (
-                  <div key={k.id} className="py-3 flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <div className="font-bold text-slate-900">{k.label}</div>
-                      <div className="font-mono text-[11px] text-slate-600 mt-0.5">{k.token}</div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          navigator.clipboard?.writeText(k.token);
-                          showToast('API key copied to clipboard');
-                        }}
-                        className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 rounded font-semibold flex items-center gap-1"
-                      >
-                        <Copy className="w-3 h-3" /> Copy
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => updateTenantData((c) => ({ ...c, apiKeys: c.apiKeys.filter((x) => x.id !== k.id) }))}
-                        className="px-2.5 py-1 bg-rose-50 text-rose-600 hover:bg-rose-100 rounded font-semibold"
-                      >
-                        Revoke
-                      </button>
-                    </div>
+              {(tenantData.apiKeys || []).map((k) => (
+                <div key={k.id} className="py-3 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="font-bold text-slate-900">{k.label}</div>
+                    <div className="font-mono text-[11px] text-slate-600 mt-0.5">{k.token}</div>
                   </div>
-                ))
-              )}
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(k.token);
+                        showToast('API key copied to clipboard');
+                      }}
+                      className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 rounded font-semibold flex items-center gap-1"
+                    >
+                      <Copy className="w-3 h-3" /> Copy
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => updateTenantData((c) => ({ ...c, apiKeys: c.apiKeys.filter((x) => x.id !== k.id) }))}
+                      className="px-2.5 py-1 bg-rose-50 text-rose-600 hover:bg-rose-100 rounded font-semibold"
+                    >
+                      Revoke
+                    </button>
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
         )}
 
+        {/* SUPER ADMIN TENANTS TAB */}
         {activeTab === 'tenants' && isSuperAdmin && (
           <div className="bg-white p-6 rounded-xl border border-slate-200 space-y-4">
             <div className="flex items-center justify-between">
               <div>
-                <h2 className="font-bold text-base">White-Label SaaS Client Workspaces & Subscription Plans</h2>
-                <p className="text-xs text-slate-500">Manage client subscription tiers (Free Trial, Starter ₦5k, Growth ₦12.5k, Enterprise ₦25k).</p>
+                <h2 className="font-bold text-base">White-Label SaaS Client Workspaces & Subscription Tiers</h2>
+                <p className="text-xs text-slate-500">Manage client subscription tiers (Free Trial, Starter $20/mo, Growth $45/mo, Enterprise $85/mo).</p>
               </div>
               <button onClick={() => setShowNewTenantModal(true)} className="px-3.5 py-2 bg-indigo-600 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5">
                 <Plus className="w-3.5 h-3.5" /> Provision Client Workspace
@@ -2463,9 +4079,10 @@ export default function App() {
           </div>
         )}
 
+        {/* COMPANY & BRAND SETUP */}
         {activeTab === 'settings' && (
-          <div className="max-w-2xl bg-white p-6 rounded-xl border border-slate-200 space-y-4 text-xs">
-            <h2 className="font-bold text-base">Company Identity, Corporate Bank Account, Logo & Stamp</h2>
+          <div className="max-w-3xl bg-white p-6 rounded-xl border border-slate-200 space-y-5 text-xs">
+            <h2 className="font-bold text-base">Company Identity, Permanent Settlement Accounts, QR, Logo & Stamp</h2>
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="font-medium text-slate-600 block mb-1">Official Legal Name</label>
@@ -2508,104 +4125,176 @@ export default function App() {
                   className="w-full border border-slate-300 rounded-lg px-3 py-2"
                 />
               </div>
-              <div>
-                <label className="font-medium text-slate-600 block mb-1">Corporate Bank Name</label>
+            </div>
+
+            {/* 3 PERMANENT ACCOUNTS SETUP */}
+            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+              <div className="font-bold text-slate-900">Permanent Invoice Settlement Accounts (Local + International)</div>
+              <div className="grid grid-cols-3 gap-2.5">
                 <input
                   value={activeTenant.bankName}
                   onChange={(e) => setTenants((ts) => ts.map((t) => (t.id === activeTenant.id ? { ...t, bankName: e.target.value } : t)))}
-                  placeholder="e.g. Zenith Bank / GTBank"
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2"
+                  placeholder="Account 1: Primary Bank Name"
+                  className="bg-white border border-slate-300 rounded-lg px-3 py-2"
                 />
-              </div>
-              <div>
-                <label className="font-medium text-slate-600 block mb-1">Corporate Account Number</label>
-                <input
-                  value={activeTenant.accountNumber}
-                  onChange={(e) => setTenants((ts) => ts.map((t) => (t.id === activeTenant.id ? { ...t, accountNumber: e.target.value } : t)))}
-                  placeholder="10-digit NUBAN"
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2"
-                />
-              </div>
-              <div className="col-span-2">
-                <label className="font-medium text-slate-600 block mb-1">Corporate Account Name</label>
                 <input
                   value={activeTenant.accountName}
                   onChange={(e) => setTenants((ts) => ts.map((t) => (t.id === activeTenant.id ? { ...t, accountName: e.target.value } : t)))}
-                  placeholder="Official Company Account Name"
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2"
+                  placeholder="Account 1: Account Name"
+                  className="bg-white border border-slate-300 rounded-lg px-3 py-2"
+                />
+                <input
+                  value={activeTenant.accountNumber}
+                  onChange={(e) => setTenants((ts) => ts.map((t) => (t.id === activeTenant.id ? { ...t, accountNumber: e.target.value } : t)))}
+                  placeholder="Account 1: Account Number"
+                  className="bg-white border border-slate-300 rounded-lg px-3 py-2"
                 />
               </div>
-              <div className="col-span-2 flex items-center gap-2 pt-1">
+
+              <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-slate-200">
                 <input
-                  id="wm-toggle"
-                  type="checkbox"
-                  checked={activeTenant.watermarkEnabled}
-                  onChange={(e) => setTenants((ts) => ts.map((t) => (t.id === activeTenant.id ? { ...t, watermarkEnabled: e.target.checked } : t)))}
+                  value={activeTenant.intlAccountLabel || ''}
+                  onChange={(e) => setTenants((ts) => ts.map((t) => (t.id === activeTenant.id ? { ...t, intlAccountLabel: e.target.value } : t)))}
+                  placeholder="Account 2 Title (e.g. International / Flutterwave / Paystack)"
+                  className="bg-white border border-slate-300 rounded-lg px-3 py-2"
                 />
-                <label htmlFor="wm-toggle" className="font-medium text-slate-700">
-                  Show Logo Watermark in Background of Invoices, Quotes & Business Plans
-                </label>
+                <input
+                  value={activeTenant.intlBankOrProvider || ''}
+                  onChange={(e) => setTenants((ts) => ts.map((t) => (t.id === activeTenant.id ? { ...t, intlBankOrProvider: e.target.value } : t)))}
+                  placeholder="Provider / Bank (e.g. Flutterwave USD / Paystack)"
+                  className="bg-white border border-slate-300 rounded-lg px-3 py-2"
+                />
+                <input
+                  value={activeTenant.intlAccountName || ''}
+                  onChange={(e) => setTenants((ts) => ts.map((t) => (t.id === activeTenant.id ? { ...t, intlAccountName: e.target.value } : t)))}
+                  placeholder="Account 2: Beneficiary Name"
+                  className="bg-white border border-slate-300 rounded-lg px-3 py-2"
+                />
+                <input
+                  value={activeTenant.intlAccountNumberOrLink || ''}
+                  onChange={(e) => setTenants((ts) => ts.map((t) => (t.id === activeTenant.id ? { ...t, intlAccountNumberOrLink: e.target.value } : t)))}
+                  placeholder="Account 2: Virtual Account No / Permanent Link"
+                  className="bg-white border border-slate-300 rounded-lg px-3 py-2"
+                />
+              </div>
+
+              <div className="grid grid-cols-3 gap-2.5 pt-2 border-t border-slate-200">
+                <input
+                  value={activeTenant.extraBankName || ''}
+                  onChange={(e) => setTenants((ts) => ts.map((t) => (t.id === activeTenant.id ? { ...t, extraBankName: e.target.value } : t)))}
+                  placeholder="Account 3: Extra Bank (Optional)"
+                  className="bg-white border border-slate-300 rounded-lg px-3 py-2"
+                />
+                <input
+                  value={activeTenant.extraAccountName || ''}
+                  onChange={(e) => setTenants((ts) => ts.map((t) => (t.id === activeTenant.id ? { ...t, extraAccountName: e.target.value } : t)))}
+                  placeholder="Account 3: Account Name"
+                  className="bg-white border border-slate-300 rounded-lg px-3 py-2"
+                />
+                <input
+                  value={activeTenant.extraAccountNumber || ''}
+                  onChange={(e) => setTenants((ts) => ts.map((t) => (t.id === activeTenant.id ? { ...t, extraAccountNumber: e.target.value } : t)))}
+                  placeholder="Account 3: Account Number"
+                  className="bg-white border border-slate-300 rounded-lg px-3 py-2"
+                />
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-slate-200">
-              <div className="p-3.5 rounded-xl border border-dashed border-slate-300 bg-slate-50 space-y-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
+              <div className="p-3 rounded-xl border border-dashed border-slate-300 bg-slate-50 space-y-2">
                 <label className="font-semibold text-slate-700 flex items-center gap-1.5">
-                  <Upload className="w-3.5 h-3.5 text-indigo-600" /> Company Logo & Watermark
+                  <Upload className="w-3.5 h-3.5 text-indigo-600" /> Company Logo
                 </label>
-                {activeTenant.logoUrl && (
-                  <div className="flex items-center justify-between bg-white p-2 rounded border border-slate-200">
-                    <img src={activeTenant.logoUrl} alt="Company Logo" className="h-12 w-auto object-contain" />
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await persistTenantProfile({ ...activeTenant, logoUrl: '' });
-                      }}
-                      className="text-rose-600 text-[11px] font-semibold"
-                    >
-                      Remove
-                    </button>
-                  </div>
-                )}
-                <input
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  onChange={(e) => handleBrandImageUpload('logoUrl', e.target.files?.[0])}
-                  className="w-full text-[11px] text-slate-600"
-                />
+                {activeTenant.logoUrl && <img src={activeTenant.logoUrl} alt="Logo" className="h-12 w-auto object-contain bg-white p-1 rounded border" />}
+                <input type="file" accept="image/*" onChange={(e) => handleBrandImageUpload('logoUrl', e.target.files?.[0])} className="w-full text-[11px]" />
               </div>
 
-              <div className="p-3.5 rounded-xl border border-dashed border-slate-300 bg-slate-50 space-y-2">
+              <div className="p-3 rounded-xl border border-dashed border-slate-300 bg-slate-50 space-y-2">
                 <label className="font-semibold text-slate-700 flex items-center gap-1.5">
-                  <Upload className="w-3.5 h-3.5 text-indigo-600" /> Official Company Stamp
+                  <Upload className="w-3.5 h-3.5 text-indigo-600" /> Official Stamp
                 </label>
-                {activeTenant.stampUrl && (
-                  <div className="flex items-center justify-between bg-white p-2 rounded border border-slate-200">
-                    <img src={activeTenant.stampUrl} alt="Company Stamp" className="h-14 w-auto object-contain" />
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await persistTenantProfile({ ...activeTenant, stampUrl: '' });
-                      }}
-                      className="text-rose-600 text-[11px] font-semibold"
-                    >
-                      Remove
-                    </button>
-                  </div>
-                )}
+                {activeTenant.stampUrl && <img src={activeTenant.stampUrl} alt="Stamp" className="h-12 w-auto object-contain bg-white p-1 rounded border" />}
+                <input type="file" accept="image/*" onChange={(e) => handleBrandImageUpload('stampUrl', e.target.files?.[0])} className="w-full text-[11px]" />
+              </div>
+
+              <div className="p-3 rounded-xl border border-dashed border-slate-300 bg-slate-50 space-y-2">
+                <label className="font-semibold text-slate-700 flex items-center gap-1.5">
+                  <QrCode className="w-3.5 h-3.5 text-indigo-600" /> Static Payment QR
+                </label>
+                {activeTenant.paymentQrUrl && <img src={activeTenant.paymentQrUrl} alt="Payment QR" className="h-12 w-auto object-contain bg-white p-1 rounded border" />}
+                <input type="file" accept="image/*" onChange={(e) => handleBrandImageUpload('paymentQrUrl', e.target.files?.[0])} className="w-full text-[11px]" />
+              </div>
+            </div>
+
+            {/* HQ SAAS SUBSCRIPTION PAYMENT KEYS (ONLY VISIBLE TO SUPER ADMIN) */}
+            {isSuperAdmin && (
+              <div className="p-4 rounded-xl bg-indigo-50/70 border border-indigo-200 space-y-2.5">
+                <div className="font-bold text-indigo-950 flex items-center gap-1.5">
+                  <CreditCard className="w-4 h-4 text-indigo-600" /> HQ SaaS Subscription Billing Keys (Paystack & Flutterwave)
+                </div>
+                <p className="text-[11px] text-indigo-800">
+                  Add your Paystack & Flutterwave Public Keys (or permanent subscription links) here so client workspaces can pay you using today's live USD → NGN rate ($1 = ₦{liveUsdToNgn.toLocaleString('en-US')}).
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <input
+                    placeholder="Paystack Public Key (pk_live_...)"
+                    value={hqPaymentCfg.paystackPublicKey}
+                    onChange={(e) => setHqPaymentCfg({ ...hqPaymentCfg, paystackPublicKey: e.target.value })}
+                    className="bg-white border border-indigo-200 rounded-lg px-3 py-2"
+                  />
+                  <input
+                    placeholder="Flutterwave Public Key (FLWPUBK-live-...)"
+                    value={hqPaymentCfg.flutterwavePublicKey}
+                    onChange={(e) => setHqPaymentCfg({ ...hqPaymentCfg, flutterwavePublicKey: e.target.value })}
+                    className="bg-white border border-indigo-200 rounded-lg px-3 py-2"
+                  />
+                  <input
+                    placeholder="Optional Permanent Paystack Subscription Link"
+                    value={hqPaymentCfg.paystackStarterLink}
+                    onChange={(e) => setHqPaymentCfg({ ...hqPaymentCfg, paystackStarterLink: e.target.value })}
+                    className="bg-white border border-indigo-200 rounded-lg px-3 py-2"
+                  />
+                  <input
+                    placeholder="Optional Permanent Flutterwave Subscription Link"
+                    value={hqPaymentCfg.flutterwaveLink}
+                    onChange={(e) => setHqPaymentCfg({ ...hqPaymentCfg, flutterwaveLink: e.target.value })}
+                    className="bg-white border border-indigo-200 rounded-lg px-3 py-2"
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+              <div className="font-bold text-slate-800">AI Receipt Scanner & Google Drive Keys (Optional)</div>
+              <input
+                placeholder="Gemini Vision API Key (AIza...) — enables automatic OCR receipt reading"
+                value={aiVisionKey}
+                onChange={(e) => setAiVisionKey(e.target.value)}
+                className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2"
+              />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <input
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  onChange={(e) => handleBrandImageUpload('stampUrl', e.target.files?.[0])}
-                  className="w-full text-[11px] text-slate-600"
+                  placeholder="Google Drive API Key (AIza...)"
+                  value={driveConfig.apiKey}
+                  onChange={(e) => setDriveConfig({ ...driveConfig, apiKey: e.target.value })}
+                  className="bg-white border border-slate-300 rounded-lg px-3 py-2"
+                />
+                <input
+                  placeholder="Google OAuth Client ID (...apps.googleusercontent.com)"
+                  value={driveConfig.clientId}
+                  onChange={(e) => setDriveConfig({ ...driveConfig, clientId: e.target.value })}
+                  className="bg-white border border-slate-300 rounded-lg px-3 py-2"
                 />
               </div>
             </div>
 
             <button
               onClick={async () => {
+                localStorage.setItem('zbs_gemini_api_key', aiVisionKey);
+                localStorage.setItem('zbs_google_drive_cfg', JSON.stringify(driveConfig));
+                if (isSuperAdmin) localStorage.setItem('zbs_hq_payment_cfg', JSON.stringify(hqPaymentCfg));
                 await persistTenantProfile(activeTenant);
-                showToast('Company profile, bank details, logo & stamp saved to your private workspace');
+                showToast('Company settings, settlement accounts, QR & payment keys saved');
               }}
               className="px-4 py-2 bg-indigo-600 text-white rounded-lg font-semibold"
             >
@@ -2614,6 +4303,134 @@ export default function App() {
           </div>
         )}
       </main>
+
+      {/* SUBSCRIPTION UPGRADE MODAL (LIVE FX + MONTHLY + ANNUAL 20% DISCOUNT) */}
+      {upgradeModal.open && (
+        <div className="fixed inset-0 bg-slate-950/75 flex items-center justify-center p-4 z-50 overflow-y-auto">
+          <div className="bg-white text-slate-900 rounded-2xl max-w-4xl w-full p-6 space-y-5 text-xs shadow-2xl">
+            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-4">
+              <div>
+                <div className="flex flex-wrap items-center gap-2 mb-1.5">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 font-bold text-[11px]">
+                    <Crown className="w-3.5 h-3.5" /> Upgrade ZenBiz Studio Workspace
+                  </span>
+                  <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 font-semibold text-[11px]">
+                    Live Rate: $1 = ₦{liveUsdToNgn.toLocaleString('en-US')} ({fxUpdatedAt})
+                  </span>
+                </div>
+                <h3 className="text-lg font-black text-slate-900">Unlock Full AI Bookkeeping, Invoicing & ERP Suite</h3>
+                {upgradeModal.reason && <p className="text-slate-600 mt-1">{upgradeModal.reason}</p>}
+              </div>
+
+              <div className="flex items-center bg-slate-100 p-1 rounded-xl font-bold">
+                <button
+                  type="button"
+                  onClick={() => setUpgradeModal((p) => ({ ...p, billingCycle: 'Monthly' }))}
+                  className={`px-3 py-1.5 rounded-lg transition ${upgradeModal.billingCycle === 'Monthly' ? 'bg-white shadow text-slate-900' : 'text-slate-500'}`}
+                >
+                  Monthly
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setUpgradeModal((p) => ({ ...p, billingCycle: 'Annual' }))}
+                  className={`px-3 py-1.5 rounded-lg transition flex items-center gap-1 ${upgradeModal.billingCycle === 'Annual' ? 'bg-indigo-600 text-white shadow' : 'text-slate-600'}`}
+                >
+                  Annual <span className="px-1.5 py-0.5 rounded bg-emerald-400 text-slate-950 text-[10px]">Save 20%</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {['Starter', 'Growth', 'Enterprise'].map((tierName) => {
+                const spec = PLAN_LIMITS[tierName];
+                const selected = upgradeModal.selectedTier === tierName;
+                const priceUsd = upgradeModal.billingCycle === 'Annual' ? spec.annualUsd : spec.monthlyUsd;
+                const perMonthEquivalent = upgradeModal.billingCycle === 'Annual' ? Math.round(spec.annualUsd / 12) : spec.monthlyUsd;
+                const ngnEq = Math.round(priceUsd * liveUsdToNgn);
+                return (
+                  <div
+                    key={tierName}
+                    onClick={() => setUpgradeModal((p) => ({ ...p, selectedTier: tierName }))}
+                    className={`cursor-pointer p-5 rounded-xl border-2 transition flex flex-col justify-between space-y-4 ${
+                      selected ? 'border-indigo-600 bg-indigo-50/40 shadow-md' : 'border-slate-200 hover:border-indigo-300'
+                    }`}
+                  >
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="font-black text-base text-slate-900">{tierName}</span>
+                        {tierName === 'Growth' && (
+                          <span className="px-2 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-bold">Most Popular</span>
+                        )}
+                      </div>
+                      <p className="text-slate-500 text-[11px]">{spec.tagline}</p>
+                      <div className="pt-1">
+                        <span className="text-2xl font-black text-slate-900">${perMonthEquivalent}</span>
+                        <span className="text-slate-500">/month</span>
+                        {upgradeModal.billingCycle === 'Annual' && (
+                          <div className="text-[11px] font-semibold text-emerald-700">
+                            Billed ${priceUsd}/year (Save ${(spec.monthlyUsd * 12) - spec.annualUsd}/yr)
+                          </div>
+                        )}
+                        <div className="text-[11px] text-slate-500 font-medium mt-0.5">
+                          ≈ ₦{ngnEq.toLocaleString('en-US')} NGN (Today's Rate)
+                        </div>
+                      </div>
+
+                      <ul className="space-y-1.5 pt-3 border-t border-slate-200 text-[11px] text-slate-700">
+                        {spec.features.map((feat, idx) => (
+                          <li key={idx} className="flex items-start gap-1.5">
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                            <span>{feat}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+
+                    <div className={`py-2 text-center rounded-lg font-bold ${selected ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700'}`}>
+                      {selected ? `Selected: ${tierName}` : `Choose ${tierName}`}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-200">
+              <div className="flex items-center gap-2">
+                <span className="font-semibold text-slate-700">Pay via:</span>
+                {['Paystack', 'Flutterwave'].map((gw) => (
+                  <button
+                    key={gw}
+                    type="button"
+                    onClick={() => setUpgradeModal((p) => ({ ...p, gateway: gw }))}
+                    className={`px-3 py-1.5 rounded-lg border font-bold ${
+                      upgradeModal.gateway === gw ? 'bg-slate-900 text-white border-slate-900' : 'bg-white border-slate-300 text-slate-700'
+                    }`}
+                  >
+                    {gw}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setUpgradeModal((p) => ({ ...p, open: false }))}
+                  className="px-4 py-2 rounded-lg border border-slate-300 font-semibold text-slate-600"
+                >
+                  Maybe Later
+                </button>
+                <button
+                  type="button"
+                  onClick={handleLaunchSubscriptionCheckout}
+                  className="px-5 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center gap-2 shadow"
+                >
+                  <CreditCard className="w-4 h-4" /> Pay & Activate {upgradeModal.selectedTier} ({upgradeModal.billingCycle})
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {showCloudModal && (
         <div className="fixed inset-0 bg-slate-900/60 flex items-center justify-center p-4 z-50">
@@ -2655,10 +4472,10 @@ export default function App() {
             <input placeholder="RC / Registration Number" value={newTenantForm.rcNumber} onChange={(e) => setNewTenantForm({ ...newTenantForm, rcNumber: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2" />
             <input required type="email" placeholder="Client Login Email *" value={newTenantForm.email} onChange={(e) => setNewTenantForm({ ...newTenantForm, email: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2" />
             <select value={newTenantForm.planTier} onChange={(e) => setNewTenantForm({ ...newTenantForm, planTier: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2">
-              <option value="Free Trial">Free Trial (5 Invoices, 1 AI Plan)</option>
-              <option value="Starter">Starter Plan (₦5,000/mo)</option>
-              <option value="Growth">Growth Plan (₦12,500/mo)</option>
-              <option value="Enterprise">Enterprise Plan (₦25,000/mo)</option>
+              <option value="Free Trial">Free Trial (5 Invoices, 5 AI Scans)</option>
+              <option value="Starter">Starter Plan ($20/mo or $192/yr)</option>
+              <option value="Growth">Growth Plan ($45/mo or $432/yr)</option>
+              <option value="Enterprise">Enterprise Plan ($85/mo or $816/yr)</option>
             </select>
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setShowNewTenantModal(false)} className="px-3 py-2 border border-slate-300 rounded-lg">Cancel</button>
