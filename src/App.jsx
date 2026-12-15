@@ -4,7 +4,7 @@ import {
   LayoutDashboard, FileText, Users, Settings, Plus, Trash2,
   Printer, Sparkles, CheckCircle2, Cloud, HardDrive,
   RefreshCw, Package, Layers, FileCheck2, ShieldAlert,
-  ArrowRight, ChevronRight, Upload, Lock, LogOut, Building2, Key, Copy
+  ArrowRight, ChevronRight, Upload, Lock, LogOut, Building2, Key, Copy, MailCheck
 } from 'lucide-react';
 
 const CURRENCIES = {
@@ -53,6 +53,33 @@ const DEFAULT_PRIMARY_TENANT = {
   subscriptionStatus: 'Active',
 };
 
+const createBlankClientTenant = (email, companyName = '', rcNumber = '') => {
+  const cleanEmail = email.trim().toLowerCase();
+  const legal = (companyName || cleanEmail.split('@')[0]).toUpperCase();
+  return {
+    id: `tenant-${cleanEmail.replace(/[^a-z0-9]/g, '-')}`,
+    ownerEmail: cleanEmail,
+    legalName: legal,
+    tradingName: companyName || legal,
+    rcNumber: rcNumber || '',
+    tin: '',
+    email: cleanEmail,
+    phone: '',
+    address: '',
+    bankName: '',
+    accountName: legal,
+    accountNumber: '',
+    defaultCurrency: 'NGN',
+    vatRate: 7.5,
+    watermarkText: legal,
+    watermarkEnabled: true,
+    logoUrl: '',
+    stampUrl: '',
+    planTier: 'Free Trial',
+    subscriptionStatus: 'Active',
+  };
+};
+
 const emptyTenantScopedData = () => ({
   clients: [],
   catalog: [],
@@ -94,8 +121,10 @@ export default function App() {
       return null;
     }
   });
-  const [authMode, setAuthMode] = useState('login');
+  const [authMode, setAuthMode] = useState('login'); // 'login' | 'signup' | 'verify_otp'
   const [authLoading, setAuthLoading] = useState(false);
+  const [otpCode, setOtpCode] = useState('');
+  const [pendingSignupMeta, setPendingSignupMeta] = useState(null);
   const [authForm, setAuthForm] = useState({
     email: '',
     password: '',
@@ -106,20 +135,14 @@ export default function App() {
   const [tenants, setTenants] = useState(() => {
     try {
       const saved = JSON.parse(localStorage.getItem('zbs_prod_tenants'));
-      if (saved?.length) {
-        return saved.map((t) =>
-          t.id === DEFAULT_PRIMARY_TENANT.id
-            ? { ...t, ownerEmail: t.ownerEmail || SUPER_ADMIN_EMAIL, logoUrl: t.logoUrl || '/logo.png', stampUrl: t.stampUrl || '/stamp.png' }
-            : t
-        );
-      }
+      if (saved?.length) return saved;
       return [DEFAULT_PRIMARY_TENANT];
     } catch {
       return [DEFAULT_PRIMARY_TENANT];
     }
   });
 
-  const [activeTenantId, setActiveTenantId] = useState(() => localStorage.getItem('zbs_prod_active_tenant') || DEFAULT_PRIMARY_TENANT.id);
+  const [activeTenantId, setActiveTenantId] = useState(() => localStorage.getItem('zbs_prod_active_tenant') || '');
   const [showNewTenantModal, setShowNewTenantModal] = useState(false);
   const [newTenantForm, setNewTenantForm] = useState({
     legalName: '', tradingName: '', rcNumber: '', email: '', address: '', defaultCurrency: 'NGN', planTier: 'Growth',
@@ -127,68 +150,143 @@ export default function App() {
 
   const [store, setStore] = useState(() => {
     try {
-      return JSON.parse(localStorage.getItem('zbs_prod_store')) || { [DEFAULT_PRIMARY_TENANT.id]: emptyTenantScopedData() };
+      return JSON.parse(localStorage.getItem('zbs_prod_store')) || {};
     } catch {
-      return { [DEFAULT_PRIMARY_TENANT.id]: emptyTenantScopedData() };
+      return {};
     }
   });
 
   const isSuperAdmin = authUser?.email?.toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase();
 
+  // STRICT ISOLATION: Non-super-admin users ONLY see their own tenant workspace, NEVER Parent HQ or other companies
   const visibleTenants = useMemo(() => {
     if (!authUser) return [];
     if (isSuperAdmin) return tenants;
-    const matched = tenants.filter(
-      (t) => t.ownerEmail?.toLowerCase() === authUser.email?.toLowerCase() || t.email?.toLowerCase() === authUser.email?.toLowerCase()
+    const cleanEmail = authUser.email.toLowerCase();
+    return tenants.filter(
+      (t) =>
+        t.id !== DEFAULT_PRIMARY_TENANT.id &&
+        (t.ownerEmail?.toLowerCase() === cleanEmail || t.email?.toLowerCase() === cleanEmail)
     );
-    return matched.length ? matched : tenants;
   }, [tenants, authUser, isSuperAdmin]);
 
   const activeTenant = useMemo(() => {
-    if (!visibleTenants.length) return tenants[0];
-    return visibleTenants.find((t) => t.id === activeTenantId) || visibleTenants[0];
-  }, [visibleTenants, tenants, activeTenantId]);
+    if (!authUser) return DEFAULT_PRIMARY_TENANT;
+    if (isSuperAdmin) {
+      return tenants.find((t) => t.id === activeTenantId) || tenants.find((t) => t.id === DEFAULT_PRIMARY_TENANT.id) || tenants[0];
+    }
+    if (visibleTenants.length > 0) {
+      return visibleTenants.find((t) => t.id === activeTenantId) || visibleTenants[0];
+    }
+    return createBlankClientTenant(authUser.email);
+  }, [visibleTenants, tenants, activeTenantId, authUser, isSuperAdmin]);
 
   const activeLimits = useMemo(
     () => PLAN_LIMITS[activeTenant.planTier] || PLAN_LIMITS.Enterprise,
     [activeTenant.planTier]
   );
 
+  // Scoped strictly by activeTenant.id — brand new client gets completely empty arrays
   const tenantData = useMemo(
     () => ({ ...emptyTenantScopedData(), ...(store[activeTenant.id] || {}) }),
     [store, activeTenant.id]
   );
 
   const updateTenantData = (updater) => {
+    const tid = activeTenant.id;
     setStore((prev) => {
-      const current = { ...emptyTenantScopedData(), ...(prev[activeTenant.id] || {}) };
+      const current = { ...emptyTenantScopedData(), ...(prev[tid] || {}) };
       const updated = typeof updater === 'function' ? updater(current) : { ...current, ...updater };
-      return { ...prev, [activeTenant.id]: updated };
+      return { ...prev, [tid]: updated };
     });
   };
 
   useEffect(() => {
     localStorage.setItem('zbs_prod_tenants', JSON.stringify(tenants));
-    localStorage.setItem('zbs_prod_active_tenant', activeTenantId);
+    if (activeTenantId) localStorage.setItem('zbs_prod_active_tenant', activeTenantId);
     localStorage.setItem('zbs_prod_store', JSON.stringify(store));
   }, [tenants, activeTenantId, store]);
 
+  // Ensure logged-in user always has their isolated tenant record initialized
+  const ensureUserTenantInitialized = async (userEmail, companyName = '', rcNumber = '') => {
+    const cleanEmail = userEmail.trim().toLowerCase();
+    if (cleanEmail === SUPER_ADMIN_EMAIL.toLowerCase()) {
+      setTenants((prev) => (prev.some((t) => t.id === DEFAULT_PRIMARY_TENANT.id) ? prev : [DEFAULT_PRIMARY_TENANT, ...prev]));
+      setActiveTenantId(DEFAULT_PRIMARY_TENANT.id);
+      return DEFAULT_PRIMARY_TENANT.id;
+    }
+
+    let targetId = '';
+    setTenants((prev) => {
+      const existing = prev.find(
+        (t) => t.id !== DEFAULT_PRIMARY_TENANT.id && (t.ownerEmail?.toLowerCase() === cleanEmail || t.email?.toLowerCase() === cleanEmail)
+      );
+      if (existing) {
+        targetId = existing.id;
+        return prev;
+      }
+      const fresh = createBlankClientTenant(cleanEmail, companyName, rcNumber);
+      targetId = fresh.id;
+      return [...prev, fresh];
+    });
+
+    if (targetId) {
+      setStore((prev) => (prev[targetId] ? prev : { ...prev, [targetId]: emptyTenantScopedData() }));
+      setActiveTenantId(targetId);
+    }
+    return targetId;
+  };
+
   useEffect(() => {
     if (!supabase) return;
-    supabase.auth.getSession().then(({ data }) => {
-      if (data?.session?.user) {
+    supabase.auth.getSession().then(async ({ data }) => {
+      if (data?.session?.user && data.session.user.email_confirmed_at) {
         const sessionUser = { id: data.session.user.id, email: data.session.user.email };
         setAuthUser(sessionUser);
         localStorage.setItem('zbs_auth_session', JSON.stringify(sessionUser));
+        await ensureUserTenantInitialized(sessionUser.email);
       }
     });
   }, [supabase]);
 
   const syncFromSupabase = async () => {
-    if (!supabase) return;
+    if (!supabase || !authUser) return;
     setSyncing(true);
     try {
       const tid = activeTenant.id;
+      // Load tenant profile from Supabase if stored
+      const { data: dbTenants } = await supabase
+        .from('tenants')
+        .select('*')
+        .eq(isSuperAdmin ? 'status' : 'email', isSuperAdmin ? 'Active' : authUser.email.toLowerCase());
+
+      if (dbTenants?.length) {
+        setTenants((prev) => {
+          const map = new Map(prev.map((t) => [t.id, t]));
+          dbTenants.forEach((row) => {
+            const existing = map.get(row.id) || {};
+            map.set(row.id, {
+              ...existing,
+              id: row.id,
+              ownerEmail: row.email || existing.ownerEmail,
+              legalName: row.legal_name || existing.legalName,
+              tradingName: row.trading_name || existing.tradingName,
+              rcNumber: row.rc_number || existing.rcNumber,
+              tin: row.tin || existing.tin,
+              email: row.email || existing.email,
+              address: row.address || existing.address,
+              defaultCurrency: row.default_currency || existing.defaultCurrency || 'NGN',
+              vatRate: row.vat_rate ?? existing.vatRate ?? 7.5,
+              watermarkText: row.watermark_text || row.legal_name || existing.watermarkText,
+              logoUrl: row.logo_url || existing.logoUrl || '',
+              stampUrl: row.stamp_url || existing.stampUrl || '',
+              planTier: row.plan_tier || existing.planTier || 'Free Trial',
+            });
+          });
+          return Array.from(map.values());
+        });
+      }
+
       const [cRes, catRes, qRes, iRes, pRes, eRes, rRes, compRes] = await Promise.all([
         supabase.from('clients').select('*').eq('tenant_id', tid),
         supabase.from('erp_catalog').select('*').eq('tenant_id', tid),
@@ -199,16 +297,37 @@ export default function App() {
         supabase.from('erm_risks').select('*').eq('tenant_id', tid),
         supabase.from('erm_compliance').select('*').eq('tenant_id', tid),
       ]);
-      updateTenantData((curr) => ({
-        ...curr,
-        clients: cRes.data || curr.clients,
-        catalog: catRes.data || curr.catalog,
-        quotes: qRes.data || curr.quotes,
-        invoices: iRes.data || curr.invoices,
-        plans: pRes.data || curr.plans,
-        expenses: eRes.data || curr.expenses,
-        risks: rRes.data || curr.risks,
-        compliance: compRes.data || curr.compliance,
+
+      // Replace active tenant's data strictly with DB rows for THAT tenant_id only
+      setStore((prev) => ({
+        ...prev,
+        [tid]: {
+          clients: (cRes.data || []).map((r) => ({
+            id: r.id, name: r.name, company: r.company, rcOrTin: r.rc_or_tin, email: r.email, phone: r.phone, address: r.address,
+          })),
+          catalog: (catRes.data || []).map((r) => ({
+            id: r.id, sku: r.sku, name: r.name, itemType: r.item_type, category: r.category, unitCost: r.unit_cost, unitPrice: r.unit_price, stockQty: r.stock_qty, reorderLevel: r.reorder_level,
+          })),
+          quotes: (qRes.data || []).map((r) => ({
+            id: r.id, quoteNumber: r.quote_number, clientCompany: r.client_snapshot?.company || '', clientName: r.client_snapshot?.name || '', clientEmail: r.client_snapshot?.email || '', clientAddress: r.client_snapshot?.address || '', currency: r.currency, issueDate: r.issue_date, validUntil: r.valid_until, scopeSummary: r.scope_summary, items: r.items || [], discount: r.discount, vatRate: r.vat_rate, totalAmount: r.total_amount, status: r.status,
+          })),
+          invoices: (iRes.data || []).map((r) => ({
+            id: r.id, invoiceNumber: r.invoice_number, clientCompany: r.client_snapshot?.company || '', clientName: r.client_snapshot?.name || '', clientEmail: r.client_snapshot?.email || '', clientAddress: r.client_snapshot?.address || '', currency: r.currency, issueDate: r.issue_date, dueDate: r.due_date, items: r.items || [], discount: r.discount, vatRate: r.vat_rate, totalAmount: r.total_amount, paymentGateway: r.payment_gateway, paymentLink: r.payment_link, notes: r.notes, status: r.status,
+          })),
+          plans: (pRes.data || []).map((r) => ({
+            id: r.id, businessName: r.business_name, industry: r.industry, location: r.location, currency: r.currency, fundingGoal: r.funding_goal, sections: r.sections || {}, financials: r.financials || [],
+          })),
+          expenses: (eRes.data || []).map((r) => ({
+            id: r.id, expenseDate: r.expense_date, category: r.category, vendor: r.vendor, description: r.description, amount: r.amount,
+          })),
+          risks: (rRes.data || []).map((r) => ({
+            id: r.id, title: r.title, category: r.category, likelihood: r.likelihood, impact: r.impact, mitigationPlan: r.mitigation_plan, owner: r.owner, status: r.status,
+          })),
+          compliance: (compRes.data || []).map((r) => ({
+            id: r.id, authority: r.authority, obligation: r.obligation, dueDate: r.due_date, status: r.status,
+          })),
+          apiKeys: prev[tid]?.apiKeys || [],
+        },
       }));
     } catch (err) {
       console.error('Supabase sync error:', err);
@@ -218,14 +337,39 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (supabase && authUser) syncFromSupabase();
-  }, [supabase, activeTenantId, authUser]);
+    if (supabase && authUser && activeTenant?.id) {
+      syncFromSupabase();
+    }
+  }, [supabase, activeTenant.id, authUser]);
 
   const [activeTab, setActiveTab] = useState('dashboard');
   const [toast, setToast] = useState(null);
   const showToast = (msg, type = 'success') => {
     setToast({ msg, type });
-    setTimeout(() => setToast(null), 3500);
+    setTimeout(() => setToast(null), 4000);
+  };
+
+  // Persist tenant profile changes directly to Supabase so company details never clash across logins/devices
+  const persistTenantProfile = async (updatedTenant) => {
+    setTenants((ts) => ts.map((t) => (t.id === updatedTenant.id ? updatedTenant : t)));
+    if (supabase) {
+      await supabase.from('tenants').upsert({
+        id: updatedTenant.id,
+        legal_name: updatedTenant.legalName,
+        trading_name: updatedTenant.tradingName,
+        rc_number: updatedTenant.rcNumber,
+        tin: updatedTenant.tin,
+        email: updatedTenant.email,
+        address: updatedTenant.address,
+        default_currency: updatedTenant.defaultCurrency,
+        vat_rate: updatedTenant.vatRate,
+        watermark_text: updatedTenant.watermarkText,
+        logo_url: updatedTenant.logoUrl,
+        stamp_url: updatedTenant.stampUrl,
+        plan_tier: updatedTenant.planTier,
+        status: 'Active',
+      });
+    }
   };
 
   const handleSaaSAuth = async (e) => {
@@ -234,115 +378,143 @@ export default function App() {
     if (!cleanEmail || !authForm.password) return;
     setAuthLoading(true);
     try {
-      if (supabase) {
-        if (authMode === 'signup') {
-          const { data, error } = await supabase.auth.signUp({
-            email: cleanEmail,
-            password: authForm.password,
-          });
-          if (error) {
-            showToast(error.message, 'error');
-            setAuthLoading(false);
-            return;
-          }
-          if (data?.user) {
-            const newTid = `tenant-${Date.now()}`;
-            const companyLegal = (authForm.companyName || cleanEmail.split('@')[0]).toUpperCase();
-            const createdTenant = {
-              id: newTid,
-              ownerEmail: cleanEmail,
-              legalName: companyLegal,
-              tradingName: authForm.companyName || companyLegal,
-              rcNumber: authForm.rcNumber || '',
-              tin: '',
-              email: cleanEmail,
-              phone: '',
-              address: 'Nigeria',
-              bankName: '',
-              accountName: companyLegal,
-              accountNumber: '',
-              defaultCurrency: 'NGN',
-              vatRate: 7.5,
-              watermarkText: companyLegal,
-              watermarkEnabled: true,
-              logoUrl: '',
-              stampUrl: '',
-              planTier: 'Free Trial',
-              subscriptionStatus: 'Active',
-            };
-            setTenants((prev) => [...prev, createdTenant]);
-            setStore((prev) => ({ ...prev, [newTid]: emptyTenantScopedData() }));
-            setActiveTenantId(newTid);
-            const sessionUser = { id: data.user.id, email: cleanEmail };
-            setAuthUser(sessionUser);
-            localStorage.setItem('zbs_auth_session', JSON.stringify(sessionUser));
-            showToast(`Free Trial Workspace created for ${companyLegal}`);
-          }
-        } else {
-          const { data, error } = await supabase.auth.signInWithPassword({
-            email: cleanEmail,
-            password: authForm.password,
-          });
-          if (error) {
-            showToast(error.message, 'error');
-            setAuthLoading(false);
-            return;
-          }
-          if (data?.user) {
-            const existing = tenants.find(
-              (t) => t.ownerEmail?.toLowerCase() === cleanEmail || t.email?.toLowerCase() === cleanEmail
-            );
-            if (existing) {
-              setActiveTenantId(existing.id);
-            } else if (cleanEmail !== SUPER_ADMIN_EMAIL.toLowerCase()) {
-              const newTid = `tenant-${Date.now()}`;
-              const companyLegal = cleanEmail.split('@')[0].toUpperCase();
-              const createdTenant = {
-                id: newTid,
-                ownerEmail: cleanEmail,
-                legalName: companyLegal,
-                tradingName: companyLegal,
-                rcNumber: '',
-                tin: '',
-                email: cleanEmail,
-                phone: '',
-                address: 'Nigeria',
-                bankName: '',
-                accountName: companyLegal,
-                accountNumber: '',
-                defaultCurrency: 'NGN',
-                vatRate: 7.5,
-                watermarkText: companyLegal,
-                watermarkEnabled: true,
-                logoUrl: '',
-                stampUrl: '',
-                planTier: 'Free Trial',
-                subscriptionStatus: 'Active',
-              };
-              setTenants((prev) => [...prev, createdTenant]);
-              setStore((prev) => ({ ...prev, [newTid]: emptyTenantScopedData() }));
-              setActiveTenantId(newTid);
-            }
-            const sessionUser = { id: data.user.id, email: cleanEmail };
-            setAuthUser(sessionUser);
-            localStorage.setItem('zbs_auth_session', JSON.stringify(sessionUser));
-            showToast('Signed in to ZenBiz Studio');
-          }
+      if (!supabase) {
+        showToast('Connect Supabase DB first to enable verified SaaS signup & login.', 'error');
+        setAuthLoading(false);
+        return;
+      }
+
+      if (authMode === 'signup') {
+        const { data, error } = await supabase.auth.signUp({
+          email: cleanEmail,
+          password: authForm.password,
+          options: {
+            emailRedirectTo: window.location.origin,
+            data: {
+              company_name: authForm.companyName,
+              rc_number: authForm.rcNumber,
+            },
+          },
+        });
+
+        if (error) {
+          showToast(error.message, 'error');
+          setAuthLoading(false);
+          return;
         }
-      } else {
-        const sessionUser = { id: `local-${Date.now()}`, email: cleanEmail };
+
+        // Enforce verification: if Supabase did not return an active verified session, require email/OTP verification before entering dashboard
+        if (!data?.session) {
+          setPendingSignupMeta({
+            email: cleanEmail,
+            companyName: authForm.companyName,
+            rcNumber: authForm.rcNumber,
+          });
+          setAuthMode('verify_otp');
+          showToast(`Verification email & code sent to ${cleanEmail}. Verify before signing in.`);
+          setAuthLoading(false);
+          return;
+        }
+
+        // Only if email confirmation is disabled in Supabase project settings
+        const tid = await ensureUserTenantInitialized(cleanEmail, authForm.companyName, authForm.rcNumber);
+        const freshTenant = createBlankClientTenant(cleanEmail, authForm.companyName, authForm.rcNumber);
+        await persistTenantProfile({ ...freshTenant, id: tid });
+
+        const sessionUser = { id: data.user.id, email: cleanEmail };
         setAuthUser(sessionUser);
         localStorage.setItem('zbs_auth_session', JSON.stringify(sessionUser));
+        showToast(`Workspace created for ${freshTenant.legalName}`);
+      } else {
+        const { data, error } = await supabase.auth.signInWithPassword({
+          email: cleanEmail,
+          password: authForm.password,
+        });
+
+        if (error) {
+          if (error.message.toLowerCase().includes('email not confirmed')) {
+            setPendingSignupMeta({ email: cleanEmail, companyName: '', rcNumber: '' });
+            setAuthMode('verify_otp');
+            showToast('Email not verified yet. Enter the verification code sent to your email.', 'error');
+          } else {
+            showToast(error.message, 'error');
+          }
+          setAuthLoading(false);
+          return;
+        }
+
+        if (data?.user) {
+          const metaCompany = data.user.user_metadata?.company_name || '';
+          const metaRc = data.user.user_metadata?.rc_number || '';
+          await ensureUserTenantInitialized(cleanEmail, metaCompany, metaRc);
+          const sessionUser = { id: data.user.id, email: cleanEmail };
+          setAuthUser(sessionUser);
+          localStorage.setItem('zbs_auth_session', JSON.stringify(sessionUser));
+          setActiveTab('dashboard');
+          showToast('Signed in securely');
+        }
       }
     } finally {
       setAuthLoading(false);
     }
   };
 
+  const handleVerifySignupOtp = async (e) => {
+    e.preventDefault();
+    if (!supabase || !pendingSignupMeta?.email || !otpCode.trim()) return;
+    setAuthLoading(true);
+    try {
+      const { data, error } = await supabase.auth.verifyOtp({
+        email: pendingSignupMeta.email,
+        token: otpCode.trim(),
+        type: 'signup',
+      });
+      if (error) {
+        showToast(error.message, 'error');
+        setAuthLoading(false);
+        return;
+      }
+      if (data?.user) {
+        const tid = await ensureUserTenantInitialized(
+          pendingSignupMeta.email,
+          pendingSignupMeta.companyName,
+          pendingSignupMeta.rcNumber
+        );
+        const freshTenant = createBlankClientTenant(
+          pendingSignupMeta.email,
+          pendingSignupMeta.companyName,
+          pendingSignupMeta.rcNumber
+        );
+        await persistTenantProfile({ ...freshTenant, id: tid });
+
+        const sessionUser = { id: data.user.id, email: pendingSignupMeta.email };
+        setAuthUser(sessionUser);
+        localStorage.setItem('zbs_auth_session', JSON.stringify(sessionUser));
+        setAuthMode('login');
+        setOtpCode('');
+        showToast('Email verified! Welcome to your workspace.');
+      }
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    if (!supabase || !pendingSignupMeta?.email) return;
+    const { error } = await supabase.auth.resend({
+      type: 'signup',
+      email: pendingSignupMeta.email,
+    });
+    if (error) showToast(error.message, 'error');
+    else showToast(`Verification email resent to ${pendingSignupMeta.email}`);
+  };
+
   const handleLogout = async () => {
     if (supabase) await supabase.auth.signOut();
     setAuthUser(null);
+    setActiveTenantId('');
     localStorage.removeItem('zbs_auth_session');
+    localStorage.removeItem('zbs_prod_active_tenant');
     setActiveTab('dashboard');
   };
 
@@ -353,11 +525,10 @@ export default function App() {
       return;
     }
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.onload = async () => {
       const dataUrl = reader.result;
-      setTenants((ts) =>
-        ts.map((t) => (t.id === activeTenant.id ? { ...t, [field]: dataUrl } : t))
-      );
+      const updated = { ...activeTenant, [field]: dataUrl };
+      await persistTenantProfile(updated);
       showToast(field === 'logoUrl' ? 'Company logo & background watermark updated' : 'Official stamp updated');
     };
     reader.readAsDataURL(file);
@@ -405,18 +576,47 @@ export default function App() {
     status: 'Pending',
   });
 
+  // Reset form defaults cleanly whenever activeTenant changes so one company's bank details never leak into another
   useEffect(() => {
-    setQuoteForm((p) => ({ ...p, quoteNumber: nextQuoteNum, currency: activeTenant.defaultCurrency, vatRate: activeTenant.vatRate }));
-    setInvForm((p) => ({
-      ...p,
-      invoiceNumber: nextInvNum,
-      currency: activeTenant.defaultCurrency,
-      vatRate: activeTenant.vatRate,
-      bankName: p.bankName || activeTenant.bankName || '',
-      accountName: p.accountName || activeTenant.accountName || activeTenant.legalName,
-      accountNumber: p.accountNumber || activeTenant.accountNumber || '',
-    }));
-  }, [activeTenantId, tenantData.quotes.length, tenantData.invoices.length, activeTenant.bankName, activeTenant.accountName, activeTenant.accountNumber]);
+    setQuoteForm({
+      quoteNumber: `QT-${new Date().getFullYear()}-${String(tenantData.quotes.length + 1).padStart(3, '0')}`,
+      clientId: '',
+      clientName: '',
+      clientCompany: '',
+      clientEmail: '',
+      clientAddress: '',
+      currency: activeTenant.defaultCurrency || 'NGN',
+      issueDate: new Date().toISOString().split('T')[0],
+      validUntil: new Date(Date.now() + 14 * 86400000).toISOString().split('T')[0],
+      scopeSummary: '',
+      items: [{ id: 'qi-1', catalogId: '', description: '', qty: 1, rate: 0 }],
+      discount: 0,
+      vatRate: activeTenant.vatRate ?? 7.5,
+    });
+    setInvForm({
+      invoiceNumber: `INV-${new Date().getFullYear()}-${String(tenantData.invoices.length + 1).padStart(3, '0')}`,
+      quoteId: null,
+      clientId: '',
+      clientName: '',
+      clientCompany: '',
+      clientEmail: '',
+      clientAddress: '',
+      currency: activeTenant.defaultCurrency || 'NGN',
+      issueDate: new Date().toISOString().split('T')[0],
+      dueDate: new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0],
+      items: [{ id: 'ii-1', catalogId: '', description: '', qty: 1, rate: 0 }],
+      discount: 0,
+      vatRate: activeTenant.vatRate ?? 7.5,
+      paymentGateway: 'Direct Bank Transfer',
+      paymentLink: '',
+      bankName: activeTenant.bankName || '',
+      accountName: activeTenant.accountName || activeTenant.legalName,
+      accountNumber: activeTenant.accountNumber || '',
+      notes: 'Payment due within 7 days. Please quote the invoice number on bank transfers.',
+      status: 'Pending',
+    });
+    setActivePlan(null);
+  }, [activeTenant.id]);
 
   const [planIntake, setPlanIntake] = useState({
     clientId: '',
@@ -469,7 +669,6 @@ export default function App() {
     return { paidRev, pendingRev, openQuotesVal, totalExpenses, netProfit, highRisks, lowStock };
   }, [tenantData]);
 
-  // Reusable Logo Watermark Component for A4 Quotes, Invoices & Business Plans
   const DocumentWatermark = () => {
     if (!activeTenant.watermarkEnabled) return null;
     if (activeTenant.logoUrl) {
@@ -490,33 +689,19 @@ export default function App() {
     );
   };
 
-  const handleCreateTenant = (e) => {
+  const handleCreateTenant = async (e) => {
     e.preventDefault();
     if (!newTenantForm.legalName) return;
     const created = {
-      id: `tenant-${Date.now()}`,
-      ownerEmail: newTenantForm.email.trim().toLowerCase(),
-      legalName: newTenantForm.legalName.toUpperCase(),
+      ...createBlankClientTenant(newTenantForm.email, newTenantForm.legalName, newTenantForm.rcNumber),
       tradingName: newTenantForm.tradingName || newTenantForm.legalName,
-      rcNumber: newTenantForm.rcNumber,
-      tin: '',
-      email: newTenantForm.email.trim().toLowerCase(),
-      phone: '',
       address: newTenantForm.address,
-      bankName: '',
-      accountName: newTenantForm.legalName.toUpperCase(),
-      accountNumber: '',
       defaultCurrency: newTenantForm.defaultCurrency,
-      vatRate: 7.5,
-      watermarkText: newTenantForm.legalName.toUpperCase(),
-      watermarkEnabled: true,
-      logoUrl: '',
-      stampUrl: '',
       planTier: newTenantForm.planTier,
-      subscriptionStatus: 'Active',
     };
     setTenants((prev) => [...prev, created]);
     setStore((prev) => ({ ...prev, [created.id]: emptyTenantScopedData() }));
+    await persistTenantProfile(created);
     setActiveTenantId(created.id);
     setShowNewTenantModal(false);
     setNewTenantForm({ legalName: '', tradingName: '', rcNumber: '', email: '', address: '', defaultCurrency: 'NGN', planTier: 'Growth' });
@@ -595,7 +780,7 @@ export default function App() {
 
   const handleConvertQuoteToInvoice = (quote) => {
     setInvForm({
-      invoiceNumber: nextInvNum,
+      invoiceNumber: `INV-${new Date().getFullYear()}-${String(tenantData.invoices.length + 1).padStart(3, '0')}`,
       quoteId: quote.id,
       clientId: '',
       clientName: quote.clientName || '',
@@ -634,18 +819,12 @@ export default function App() {
       return;
     }
     if (invForm.bankName || invForm.accountNumber) {
-      setTenants((ts) =>
-        ts.map((t) =>
-          t.id === activeTenant.id
-            ? {
-                ...t,
-                bankName: invForm.bankName || t.bankName,
-                accountName: invForm.accountName || t.accountName,
-                accountNumber: invForm.accountNumber || t.accountNumber,
-              }
-            : t
-        )
-      );
+      await persistTenantProfile({
+        ...activeTenant,
+        bankName: invForm.bankName || activeTenant.bankName,
+        accountName: invForm.accountName || activeTenant.accountName,
+        accountNumber: invForm.accountNumber || activeTenant.accountNumber,
+      });
     }
 
     const record = {
@@ -792,82 +971,125 @@ export default function App() {
           </div>
 
           <div className="p-6 space-y-4">
-            <div className="grid grid-cols-2 bg-slate-100 p-1 rounded-xl text-xs font-semibold">
-              <button
-                type="button"
-                onClick={() => setAuthMode('login')}
-                className={`py-2 rounded-lg transition ${authMode === 'login' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`}
-              >
-                Workspace Sign In
-              </button>
-              <button
-                type="button"
-                onClick={() => setAuthMode('signup')}
-                className={`py-2 rounded-lg transition ${authMode === 'signup' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`}
-              >
-                New Company Signup
-              </button>
-            </div>
+            {authMode === 'verify_otp' ? (
+              <form onSubmit={handleVerifySignupOtp} className="space-y-3 text-xs">
+                <div className="p-3.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-900 space-y-1">
+                  <div className="font-bold flex items-center gap-1.5 text-sm">
+                    <MailCheck className="w-4 h-4 text-indigo-600" /> Verify Your Company Email
+                  </div>
+                  <p className="text-[11px] text-indigo-700">
+                    We sent a verification link and 6-digit code to <span className="font-bold">{pendingSignupMeta?.email}</span>. Enter the code below (or click the link in your inbox, then sign in).
+                  </p>
+                </div>
 
-            <form onSubmit={handleSaaSAuth} className="space-y-3 text-xs">
-              {authMode === 'signup' && (
-                <>
+                <div>
+                  <label className="font-semibold text-slate-700 block mb-1">6-Digit Verification Code *</label>
+                  <input
+                    required
+                    placeholder="e.g. 123456"
+                    value={otpCode}
+                    onChange={(e) => setOtpCode(e.target.value)}
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2.5 tracking-widest font-mono text-center text-sm"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={authLoading}
+                  className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-semibold"
+                >
+                  {authLoading ? 'Verifying...' : 'Verify Email & Launch Workspace'}
+                </button>
+
+                <div className="flex items-center justify-between pt-1 text-[11px]">
+                  <button type="button" onClick={handleResendVerification} className="text-indigo-600 font-semibold hover:underline">
+                    Resend Code
+                  </button>
+                  <button type="button" onClick={() => setAuthMode('login')} className="text-slate-600 font-semibold hover:underline">
+                    Back to Sign In →
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <>
+                <div className="grid grid-cols-2 bg-slate-100 p-1 rounded-xl text-xs font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => setAuthMode('login')}
+                    className={`py-2 rounded-lg transition ${authMode === 'login' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`}
+                  >
+                    Workspace Sign In
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAuthMode('signup')}
+                    className={`py-2 rounded-lg transition ${authMode === 'signup' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`}
+                  >
+                    New Company Signup
+                  </button>
+                </div>
+
+                <form onSubmit={handleSaaSAuth} className="space-y-3 text-xs">
+                  {authMode === 'signup' && (
+                    <>
+                      <div>
+                        <label className="font-semibold text-slate-700 block mb-1">Company / Business Name *</label>
+                        <input
+                          required
+                          placeholder="e.g. Acme Global Ventures Ltd"
+                          value={authForm.companyName}
+                          onChange={(e) => setAuthForm({ ...authForm, companyName: e.target.value })}
+                          className="w-full border border-slate-300 rounded-lg px-3 py-2.5"
+                        />
+                      </div>
+                      <div>
+                        <label className="font-semibold text-slate-700 block mb-1">RC / Registration Number (Optional)</label>
+                        <input
+                          placeholder="e.g. RC-1234567"
+                          value={authForm.rcNumber}
+                          onChange={(e) => setAuthForm({ ...authForm, rcNumber: e.target.value })}
+                          className="w-full border border-slate-300 rounded-lg px-3 py-2.5"
+                        />
+                      </div>
+                    </>
+                  )}
+
                   <div>
-                    <label className="font-semibold text-slate-700 block mb-1">Company / Business Name *</label>
+                    <label className="font-semibold text-slate-700 block mb-1">Work Email *</label>
                     <input
                       required
-                      placeholder="e.g. Acme Global Ventures Ltd"
-                      value={authForm.companyName}
-                      onChange={(e) => setAuthForm({ ...authForm, companyName: e.target.value })}
+                      type="email"
+                      placeholder="you@company.com"
+                      value={authForm.email}
+                      onChange={(e) => setAuthForm({ ...authForm, email: e.target.value })}
                       className="w-full border border-slate-300 rounded-lg px-3 py-2.5"
                     />
                   </div>
+
                   <div>
-                    <label className="font-semibold text-slate-700 block mb-1">RC / Registration Number (Optional)</label>
+                    <label className="font-semibold text-slate-700 block mb-1">Password *</label>
                     <input
-                      placeholder="e.g. RC-1234567"
-                      value={authForm.rcNumber}
-                      onChange={(e) => setAuthForm({ ...authForm, rcNumber: e.target.value })}
+                      required
+                      type="password"
+                      minLength={6}
+                      placeholder="Minimum 6 characters"
+                      value={authForm.password}
+                      onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })}
                       className="w-full border border-slate-300 rounded-lg px-3 py-2.5"
                     />
                   </div>
-                </>
-              )}
 
-              <div>
-                <label className="font-semibold text-slate-700 block mb-1">Work Email *</label>
-                <input
-                  required
-                  type="email"
-                  placeholder="you@company.com"
-                  value={authForm.email}
-                  onChange={(e) => setAuthForm({ ...authForm, email: e.target.value })}
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2.5"
-                />
-              </div>
-
-              <div>
-                <label className="font-semibold text-slate-700 block mb-1">Password *</label>
-                <input
-                  required
-                  type="password"
-                  minLength={6}
-                  placeholder="Minimum 6 characters"
-                  value={authForm.password}
-                  onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })}
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2.5"
-                />
-              </div>
-
-              <button
-                type="submit"
-                disabled={authLoading}
-                className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-semibold flex items-center justify-center gap-2 mt-2"
-              >
-                <Lock className="w-3.5 h-3.5" />
-                {authLoading ? 'Authenticating...' : authMode === 'login' ? 'Sign In to Workspace' : 'Start 14-Day Free Trial'}
-              </button>
-            </form>
+                  <button
+                    type="submit"
+                    disabled={authLoading}
+                    className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-semibold flex items-center justify-center gap-2 mt-2"
+                  >
+                    <Lock className="w-3.5 h-3.5" />
+                    {authLoading ? 'Authenticating...' : authMode === 'login' ? 'Sign In to Workspace' : 'Send Verification & Create Workspace'}
+                  </button>
+                </form>
+              </>
+            )}
 
             <div className="text-[11px] text-slate-500 text-center pt-2 border-t border-slate-100">
               Powered by <span className="font-semibold text-slate-700">KRISHNYANSH ZENOVA PEAKS LTD</span> • Isolated Multi-Tenant Cloud
@@ -1021,7 +1243,7 @@ export default function App() {
               </div>
               <p className="text-xs text-slate-500 mt-0.5">
                 {activeTenant.tradingName ? `Trading as ${activeTenant.tradingName} • ` : ''}
-                {activeTenant.address || 'Configure company address in Settings'}
+                {activeTenant.address || 'Configure company address in Company & Brand Setup'}
               </p>
             </div>
           </div>
@@ -1545,7 +1767,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* CORPORATE BANK ACCOUNT DETAILS & PAYMENT GATEWAY */}
               <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3 text-xs">
                 <div className="grid grid-cols-2 gap-3">
                   <div>
@@ -1570,7 +1791,7 @@ export default function App() {
                     <input
                       value={invForm.bankName}
                       onChange={(e) => setInvForm({ ...invForm, bankName: e.target.value })}
-                      placeholder="e.g. Zenith / GTBank / Access"
+                      placeholder="e.g. Zenith / GTBank"
                       className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5"
                     />
                   </div>
@@ -1579,7 +1800,7 @@ export default function App() {
                     <input
                       value={invForm.accountName}
                       onChange={(e) => setInvForm({ ...invForm, accountName: e.target.value })}
-                      placeholder="KRISHNYANSH ZENOVA PEAKS LTD"
+                      placeholder="Company Account Name"
                       className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5"
                     />
                   </div>
@@ -1870,7 +2091,7 @@ export default function App() {
                 }}
                 className="grid grid-cols-2 gap-2.5 text-xs"
               >
-                <input placeholder="SKU (e.g. ZPT-001)" value={catalogForm.sku} onChange={(e) => setCatalogForm({ ...catalogForm, sku: e.target.value })} className="border border-slate-300 rounded-lg px-3 py-2" />
+                <input placeholder="SKU (e.g. SKU-001)" value={catalogForm.sku} onChange={(e) => setCatalogForm({ ...catalogForm, sku: e.target.value })} className="border border-slate-300 rounded-lg px-3 py-2" />
                 <select value={catalogForm.itemType} onChange={(e) => setCatalogForm({ ...catalogForm, itemType: e.target.value })} className="border border-slate-300 rounded-lg px-3 py-2">
                   <option value="Service">Service Package</option>
                   <option value="Product">Physical Inventory Product</option>
@@ -1894,11 +2115,13 @@ export default function App() {
                       <div className="font-bold">{c.name} <span className="text-slate-400 font-normal">({c.sku})</span></div>
                       <div className="text-slate-500">
                         Price: {formatMoney(c.unitPrice, activeTenant.defaultCurrency)}
-                        {c.itemType === 'Product' && ` • Stock: ${c.stockQty}`}
+                        {c.itemType === 'Product' && ` • Remaining Stock: ${c.stockQty}`}
                       </div>
                     </div>
                     {c.itemType === 'Product' && Number(c.stockQty) <= Number(c.reorderLevel) && (
-                      <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-700 font-semibold">Low Stock</span>
+                      <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-700 font-semibold">
+                        {Number(c.stockQty) === 0 ? 'Out of Stock' : 'Low Stock'}
+                      </span>
                     )}
                   </div>
                 ))}
@@ -2215,7 +2438,10 @@ export default function App() {
                     </div>
                     <select
                       value={t.planTier}
-                      onChange={(e) => setTenants((ts) => ts.map((x) => (x.id === t.id ? { ...x, planTier: e.target.value } : x)))}
+                      onChange={async (e) => {
+                        const updated = { ...t, planTier: e.target.value };
+                        await persistTenantProfile(updated);
+                      }}
                       className="text-[11px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 rounded px-2 py-1"
                     >
                       {Object.keys(PLAN_LIMITS).map((tier) => (
@@ -2273,6 +2499,15 @@ export default function App() {
                   className="w-full border border-slate-300 rounded-lg px-3 py-2"
                 />
               </div>
+              <div className="col-span-2">
+                <label className="font-medium text-slate-600 block mb-1">Business Address</label>
+                <input
+                  value={activeTenant.address}
+                  onChange={(e) => setTenants((ts) => ts.map((t) => (t.id === activeTenant.id ? { ...t, address: e.target.value } : t)))}
+                  placeholder="Office / Shop Address"
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2"
+                />
+              </div>
               <div>
                 <label className="font-medium text-slate-600 block mb-1">Corporate Bank Name</label>
                 <input
@@ -2296,7 +2531,7 @@ export default function App() {
                 <input
                   value={activeTenant.accountName}
                   onChange={(e) => setTenants((ts) => ts.map((t) => (t.id === activeTenant.id ? { ...t, accountName: e.target.value } : t)))}
-                  placeholder="KRISHNYANSH ZENOVA PEAKS LTD"
+                  placeholder="Official Company Account Name"
                   className="w-full border border-slate-300 rounded-lg px-3 py-2"
                 />
               </div>
@@ -2316,14 +2551,16 @@ export default function App() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-slate-200">
               <div className="p-3.5 rounded-xl border border-dashed border-slate-300 bg-slate-50 space-y-2">
                 <label className="font-semibold text-slate-700 flex items-center gap-1.5">
-                  <Upload className="w-3.5 h-3.5 text-indigo-600" /> Company Logo & Watermark (logo.png)
+                  <Upload className="w-3.5 h-3.5 text-indigo-600" /> Company Logo & Watermark
                 </label>
                 {activeTenant.logoUrl && (
                   <div className="flex items-center justify-between bg-white p-2 rounded border border-slate-200">
                     <img src={activeTenant.logoUrl} alt="Company Logo" className="h-12 w-auto object-contain" />
                     <button
                       type="button"
-                      onClick={() => setTenants((ts) => ts.map((t) => (t.id === activeTenant.id ? { ...t, logoUrl: '' } : t)))}
+                      onClick={async () => {
+                        await persistTenantProfile({ ...activeTenant, logoUrl: '' });
+                      }}
                       className="text-rose-600 text-[11px] font-semibold"
                     >
                       Remove
@@ -2340,14 +2577,16 @@ export default function App() {
 
               <div className="p-3.5 rounded-xl border border-dashed border-slate-300 bg-slate-50 space-y-2">
                 <label className="font-semibold text-slate-700 flex items-center gap-1.5">
-                  <Upload className="w-3.5 h-3.5 text-indigo-600" /> Official Company Stamp (stamp.png)
+                  <Upload className="w-3.5 h-3.5 text-indigo-600" /> Official Company Stamp
                 </label>
                 {activeTenant.stampUrl && (
                   <div className="flex items-center justify-between bg-white p-2 rounded border border-slate-200">
                     <img src={activeTenant.stampUrl} alt="Company Stamp" className="h-14 w-auto object-contain" />
                     <button
                       type="button"
-                      onClick={() => setTenants((ts) => ts.map((t) => (t.id === activeTenant.id ? { ...t, stampUrl: '' } : t)))}
+                      onClick={async () => {
+                        await persistTenantProfile({ ...activeTenant, stampUrl: '' });
+                      }}
                       className="text-rose-600 text-[11px] font-semibold"
                     >
                       Remove
@@ -2363,7 +2602,13 @@ export default function App() {
               </div>
             </div>
 
-            <button onClick={() => showToast('Company profile, corporate bank details, logo watermark & stamp saved')} className="px-4 py-2 bg-indigo-600 text-white rounded-lg font-semibold">
+            <button
+              onClick={async () => {
+                await persistTenantProfile(activeTenant);
+                showToast('Company profile, bank details, logo & stamp saved to your private workspace');
+              }}
+              className="px-4 py-2 bg-indigo-600 text-white rounded-lg font-semibold"
+            >
               Save Company Settings
             </button>
           </div>
