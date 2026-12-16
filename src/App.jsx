@@ -221,7 +221,8 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem('zbs_ui_dark', String(darkMode));
   }, [darkMode]);
-
+const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  
   const [sbConfig, setSbConfig] = useState(() => {
     try {
       return JSON.parse(localStorage.getItem('zbs_prod_sb_config')) || {
@@ -1999,17 +2000,67 @@ export default function App() {
           body * { visibility: hidden; }
           #printable-document, #printable-document * { visibility: visible; }
           #printable-document { position: absolute; left: 0; top: 0; width: 100%; box-shadow: none !important; border: none !important; background: #ffffff !important; color: #0f172a !important; }
-        }
-      `}</style>
+}
+@media (max-width: 767px) {
+  .zenbiz-sidebar {
+    position: fixed !important;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    z-index: 60 !important;
+    transform: translateX(-100%);
+    transition: transform 0.25s ease-in-out;
+  }
+  .zenbiz-sidebar.open {
+    transform: translateX(0);
+  }
+  .zenbiz-mobile-bar {
+    display: flex !important;
+  }
+  main {
+    padding-top: 4.25rem !important;
+  }
+}
+`}</style>
 
-      {toast && (
-        <div className={`fixed bottom-5 right-5 z-50 px-4 py-3 rounded-xl shadow-lg text-sm font-medium flex items-center gap-2 text-white ${toast.type === 'error' ? 'bg-rose-600' : 'bg-slate-900 border border-slate-700'}`}>
-          <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-          <span>{toast.msg}</span>
-        </div>
-      )}
+{toast && (
+  <div className={`fixed bottom-5 right-5 z-50 px-4 py-3 rounded-lg shadow-lg text-sm font-medium flex items-center gap-2 text-white ${toast.type === 'error' ? 'bg-rose-600' : 'bg-slate-900'}`}>
+    <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+    <span>{toast.msg}</span>
+  </div>
+)}
 
-      <aside className="w-64 bg-slate-950 text-slate-200 flex flex-col shrink-0 border-r border-slate-800">
+{mobileMenuOpen && (
+  <div
+    onClick={() => setMobileMenuOpen(false)}
+    className="fixed inset-0 bg-black/60 z-50 md:hidden"
+  />
+)}
+
+<div
+  style={{ display: 'none' }}
+  className="zenbiz-mobile-bar fixed top-0 left-0 right-0 z-40 h-14 bg-slate-950 text-white px-4 items-center justify-between border-b border-slate-800"
+>
+  <button
+    type="button"
+    onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+    className="px-3 py-1.5 rounded-lg bg-slate-800 text-white font-bold text-lg"
+  >
+    {mobileMenuOpen ? '✕' : '☰'}
+  </button>
+  <span className="font-bold text-sm tracking-tight">ZenBiz Studio</span>
+  <div className="w-8" />
+</div>
+
+<aside
+  onClick={(e) => {
+    if (e.target.closest('button') && !e.target.closest('select')) {
+      setMobileMenuOpen(false);
+    }
+  }}
+  className={`zenbiz-sidebar w-64 bg-slate-950 text-slate-200 flex flex-col shrink-0 border-r border-slate-800 ${mobileMenuOpen ? 'open' : ''}`}
+>
+   
         <div className="p-5 border-b border-slate-800">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
