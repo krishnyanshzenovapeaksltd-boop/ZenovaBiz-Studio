@@ -9,6 +9,35 @@ import {
   ScanLine, Truck, Sun, Moon, Palette, BellRing, FileSpreadsheet, Crown, CreditCard, QrCode
 } from 'lucide-react';
 
+// Daily greeting with a live clock (uses the device's local time)
+function DashboardGreeting({ name, rate, rateDate }) {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const hour = now.getHours();
+  const greeting = hour >= 5 && hour < 12 ? 'Good morning' : hour >= 12 && hour < 17 ? 'Good afternoon' : 'Good evening';
+
+  return (
+    <div className="bg-white p-5 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h2 className="text-lg font-bold text-slate-900">{greeting}, {name}</h2>
+        <p className="text-xs text-slate-500 mt-1">
+          {now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
+        </p>
+        <p className="text-sm font-semibold text-slate-900 mt-2">$1 = ₦{rate.toLocaleString('en-US')}</p>
+        <p className="text-xs text-slate-500">
+          {rateDate ? `Daily rate, updated ${rateDate}` : 'Saved rate, latest rate not loaded'}
+        </p>
+      </div>
+      <div className="text-3xl font-bold text-indigo-600 tabular-nums">
+        {now.toLocaleTimeString('en-GB')}
+      </div>
+    </div>
+  );
+}
+
 const CURRENCIES = {
   NGN: { symbol: '₦', label: 'NGN (₦)' },
   USD: { symbol: '$', label: 'USD ($)' },
@@ -265,16 +294,21 @@ const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   });
   const [fxUpdatedAt, setFxUpdatedAt] = useState(() => localStorage.getItem('zbs_live_usd_ngn_time') || 'Live');
 
+  const [fxRateDate, setFxRateDate] = useState('');
+
   useEffect(() => {
     let active = true;
     const fetchTodayUsdNgn = async () => {
       try {
-        const res = await fetch('https://open.er-api.com/v6/latest/USD');
+        const res = await fetch('https://open.er-api.com/v6/latest/USD', { cache: 'no-store' });
         const data = await res.json();
         const rate = Number(data?.rates?.NGN);
         if (active && rate > 0) {
           const rounded = Math.round(rate * 100) / 100;
           setLiveUsdToNgn(rounded);
+          if (data.time_last_update_unix) {
+            setFxRateDate(new Date(data.time_last_update_unix * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }));
+          }
           const stamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
           setFxUpdatedAt(`Today ${stamp}`);
           localStorage.setItem('zbs_live_usd_ngn', String(rounded));
@@ -285,7 +319,8 @@ const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
       }
     };
     fetchTodayUsdNgn();
-    return () => { active = false; };
+    const refresh = setInterval(fetchTodayUsdNgn, 60 * 60 * 1000); // check again every hour
+    return () => { active = false; clearInterval(refresh); };
   }, []);
 
   const [aiVisionKey, setAiVisionKey] = useState(() => localStorage.getItem('zbs_gemini_api_key') || import.meta.env?.VITE_GEMINI_API_KEY || '');
@@ -449,96 +484,70 @@ const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
     });
   }, [supabase]);
 
-  const syncFromSupabase = async () => {
-    if (!supabase || !authUser) return;
-    try {
-      const tid = activeTenant.id;
-      const { data: dbTenants } = await supabase
-        .from('tenants')
-        .select('*')
-        .eq(isSuperAdmin ? 'status' : 'email', isSuperAdmin ? 'Active' : authUser.email.toLowerCase());
+  // Cloud save: one private record per signed-in user
+  const [cloudUserId, setCloudUserId] = useState('');
 
-      if (dbTenants?.length) {
-        setTenants((prev) => {
-          const map = new Map(prev.map((t) => [t.id, t]));
-          dbTenants.forEach((row) => {
-            const existing = map.get(row.id) || {};
-            map.set(row.id, {
-              ...existing,
-              id: row.id,
-              ownerEmail: row.email || existing.ownerEmail,
-              legalName: row.legal_name || existing.legalName,
-              tradingName: row.trading_name || existing.tradingName,
-              rcNumber: row.rc_number || existing.rcNumber,
-              tin: row.tin || existing.tin,
-              email: row.email || existing.email,
-              address: row.address || existing.address,
-              defaultCurrency: row.default_currency || existing.defaultCurrency || 'NGN',
-              vatRate: row.vat_rate ?? existing.vatRate ?? 7.5,
-              watermarkText: row.watermark_text || row.legal_name || existing.watermarkText,
-              logoUrl: row.logo_url || existing.logoUrl || '',
-              stampUrl: row.stamp_url || existing.stampUrl || '',
-              planTier: row.plan_tier || existing.planTier || 'Free Trial',
-            });
-          });
-          return Array.from(map.values());
-        });
-      }
-
-      const [cRes, catRes, qRes, iRes, pRes, eRes, rRes, compRes] = await Promise.all([
-        supabase.from('clients').select('*').eq('tenant_id', tid),
-        supabase.from('erp_catalog').select('*').eq('tenant_id', tid),
-        supabase.from('quotes').select('*').eq('tenant_id', tid),
-        supabase.from('invoices').select('*').eq('tenant_id', tid),
-        supabase.from('business_plans').select('*').eq('tenant_id', tid),
-        supabase.from('erp_expenses').select('*').eq('tenant_id', tid),
-        supabase.from('erm_risks').select('*').eq('tenant_id', tid),
-        supabase.from('erm_compliance').select('*').eq('tenant_id', tid),
-      ]);
-
-      setStore((prev) => ({
-        ...prev,
-        [tid]: {
-          clients: (cRes.data || []).map((r) => ({
-            id: r.id, name: r.name, company: r.company, rcOrTin: r.rc_or_tin, email: r.email, phone: r.phone, address: r.address,
-          })),
-          catalog: (catRes.data || []).map((r) => ({
-            id: r.id, sku: r.sku, name: r.name, itemType: r.item_type, category: r.category, unitCost: r.unit_cost, unitPrice: r.unit_price, stockQty: r.stock_qty, reorderLevel: r.reorder_level,
-          })),
-          quotes: (qRes.data || []).map((r) => ({
-            id: r.id, quoteNumber: r.quote_number, clientCompany: r.client_snapshot?.company || '', clientName: r.client_snapshot?.name || '', clientEmail: r.client_snapshot?.email || '', clientAddress: r.client_snapshot?.address || '', currency: r.currency, issueDate: r.issue_date, validUntil: r.valid_until, scopeSummary: r.scope_summary, items: r.items || [], discount: r.discount, vatRate: r.vat_rate, totalAmount: r.total_amount, status: r.status,
-          })),
-          invoices: (iRes.data || []).map((r) => ({
-            id: r.id, invoiceNumber: r.invoice_number, clientCompany: r.client_snapshot?.company || '', clientName: r.client_snapshot?.name || '', clientEmail: r.client_snapshot?.email || '', clientAddress: r.client_snapshot?.address || '', currency: r.currency, issueDate: r.issue_date, dueDate: r.due_date, items: r.items || [], discount: r.discount, vatRate: r.vat_rate, totalAmount: r.total_amount, paymentGateway: r.payment_gateway, paymentLink: r.payment_link, notes: r.notes, status: r.status,
-          })),
-          plans: (pRes.data || []).map((r) => ({
-            id: r.id, businessName: r.business_name, industry: r.industry, location: r.location, currency: r.currency, fundingGoal: r.funding_goal, sections: r.sections || {}, financials: r.financials || [],
-          })),
-          expenses: (eRes.data || []).map((r) => ({
-            id: r.id, expenseDate: r.expense_date, category: r.category, vendor: r.vendor, description: r.description, amount: r.amount,
-          })),
-          incomeEntries: prev[tid]?.incomeEntries || [],
-          orders: prev[tid]?.orders || [],
-          risks: (rRes.data || []).map((r) => ({
-            id: r.id, title: r.title, category: r.category, likelihood: r.likelihood, impact: r.impact, mitigationPlan: r.mitigation_plan, owner: r.owner, status: r.status,
-          })),
-          compliance: (compRes.data || []).map((r) => ({
-            id: r.id, authority: r.authority, obligation: r.obligation, dueDate: r.due_date, status: r.status,
-          })),
-          apiKeys: prev[tid]?.apiKeys || [],
-          documents: prev[tid]?.documents || [],
-        },
-      }));
-    } catch (err) {
-      console.error('Supabase sync error:', err);
-    }
+  const saveToCloud = async () => {
+    if (!supabase || !authUser || cloudUserId !== authUser.id) return false;
+    const mine = isSuperAdmin ? tenants : visibleTenants;
+    const data = { tenants: mine, store: Object.fromEntries(mine.map((t) => [t.id, store[t.id]]).filter(([, v]) => v)) };
+    const { error } = await supabase
+      .from('workspace_data')
+      .upsert({ user_id: authUser.id, data, updated_at: new Date().toISOString() });
+    if (error) showToast(`NOT saved to cloud: ${error.message}`, 'error');
+    return !error;
   };
 
   useEffect(() => {
-    if (supabase && authUser && activeTenant?.id) {
-      syncFromSupabase();
-    }
-  }, [supabase, activeTenant.id, authUser]);
+    if (!supabase || !authUser) return;
+    let active = true;
+    (async () => {
+      const { data: auth } = await supabase.auth.getSession();
+      if (!active) return;
+      if (auth?.session?.user?.id !== authUser.id) {
+        localStorage.removeItem('zbs_auth_session');
+        setAuthUser(null);
+        return;
+      }
+      const { data: row, error } = await supabase
+        .from('workspace_data').select('data').eq('user_id', authUser.id).maybeSingle();
+      if (!active) return;
+      if (error) return showToast(`Could not load your data: ${error.message}`, 'error');
+      if (row?.data?.tenants?.length) {
+        setTenants(row.data.tenants);
+        setStore(row.data.store || {});
+      }
+      setCloudUserId(authUser.id);
+    })();
+    return () => { active = false; };
+  }, [supabase, authUser?.id]);
+
+  useEffect(() => {
+    const timer = setTimeout(saveToCloud, 800);
+    return () => clearTimeout(timer);
+  }, [tenants, store, cloudUserId]);
+
+  // Password reset: runs when the user opens the emailed reset link
+  useEffect(() => {
+    if (!supabase) return;
+    const { data } = supabase.auth.onAuthStateChange((event) => {
+      if (event !== 'PASSWORD_RECOVERY') return;
+      setTimeout(async () => {
+        const password = window.prompt('Enter your new password (at least 8 characters)');
+        if (!password || password.length < 8) return window.alert('Password not changed. Request a new reset link.');
+        const { error } = await supabase.auth.updateUser({ password });
+        window.alert(error ? error.message : 'Password changed.');
+      }, 0);
+    });
+    return () => data.subscription.unsubscribe();
+  }, [supabase]);
+
+  const handleForgotPassword = async () => {
+    const email = authForm.email.trim().toLowerCase();
+    if (!supabase || !email) return showToast('Type your email first.', 'error');
+    const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: window.location.origin });
+    showToast(error ? error.message : 'If that account exists, a reset link has been sent.', error ? 'error' : 'success');
+  };
 
   const [activeTab, setActiveTab] = useState('dashboard');
   const [toast, setToast] = useState(null);
@@ -698,24 +707,6 @@ const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const persistTenantProfile = async (updatedTenant) => {
     setTenants((ts) => ts.map((t) => (t.id === updatedTenant.id ? updatedTenant : t)));
-    if (supabase) {
-      await supabase.from('tenants').upsert({
-        id: updatedTenant.id,
-        legal_name: updatedTenant.legalName,
-        trading_name: updatedTenant.tradingName,
-        rc_number: updatedTenant.rcNumber,
-        tin: updatedTenant.tin,
-        email: updatedTenant.email,
-        address: updatedTenant.address,
-        default_currency: updatedTenant.defaultCurrency,
-        vat_rate: updatedTenant.vatRate,
-        watermark_text: updatedTenant.watermarkText,
-        logo_url: updatedTenant.logoUrl,
-        stamp_url: updatedTenant.stampUrl,
-        plan_tier: updatedTenant.planTier,
-        status: 'Active',
-      });
-    }
   };
 
   const handleSaaSAuth = async (e) => {
@@ -854,7 +845,14 @@ const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   };
 
   const handleLogout = async () => {
-    if (supabase) await supabase.auth.signOut();
+    if (supabase && authUser) {
+      if (!(await saveToCloud())) return showToast('Still signed in: your latest changes are not saved yet.', 'error');
+      await supabase.auth.signOut();
+      // Clear this device only after the cloud save succeeded
+      setCloudUserId('');
+      setTenants([DEFAULT_PRIMARY_TENANT]);
+      setStore({});
+    }
     setAuthUser(null);
     setActiveTenantId('');
     localStorage.removeItem('zbs_auth_session');
@@ -1037,16 +1035,6 @@ const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
         receiptUrl: scanState.previewUrl,
       };
       updateTenantData((curr) => ({ ...curr, expenses: [expRecord, ...curr.expenses] }));
-      if (supabase) {
-        await supabase.from('erp_expenses').insert({
-          tenant_id: activeTenant.id,
-          expense_date: expRecord.expenseDate,
-          category: expRecord.category,
-          vendor: expRecord.vendor,
-          description: expRecord.description,
-          amount: expRecord.amount,
-        });
-      }
       showToast(`Expense of ${formatMoney(amt, activeTenant.defaultCurrency)} posted to Bookkeeping!`);
     }
     setScanState({
@@ -1626,22 +1614,6 @@ const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
       status: 'Sent',
     };
     updateTenantData((curr) => ({ ...curr, quotes: [record, ...curr.quotes] }));
-    if (supabase) {
-      await supabase.from('quotes').insert({
-        tenant_id: activeTenant.id,
-        quote_number: record.quoteNumber,
-        client_snapshot: { company: record.clientCompany, name: record.clientName, email: record.clientEmail, address: record.clientAddress },
-        currency: record.currency,
-        issue_date: record.issueDate,
-        valid_until: record.validUntil,
-        scope_summary: record.scopeSummary,
-        items: record.items,
-        discount: record.discount,
-        vat_rate: record.vatRate,
-        total_amount: record.totalAmount,
-        status: record.status,
-      });
-    }
     showToast(`Quote ${record.quoteNumber} saved`);
   };
 
@@ -1744,22 +1716,6 @@ const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
       invoices: [record, ...curr.invoices],
     }));
 
-    if (supabase) {
-      await supabase.from('invoices').insert({
-        tenant_id: activeTenant.id,
-        invoice_number: record.invoiceNumber,
-        client_snapshot: { company: record.clientCompany, name: record.clientName, email: record.clientEmail, address: record.clientAddress },
-        currency: record.currency,
-        issue_date: record.issueDate,
-        due_date: record.dueDate,
-        items: record.items,
-        discount: record.discount,
-        vat_rate: record.vatRate,
-        total_amount: record.totalAmount,
-        status: record.status,
-        notes: record.notes,
-      });
-    }
     showToast(`Invoice ${record.invoiceNumber} issued & saved`);
   };
 
@@ -1948,6 +1904,9 @@ const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
                   </div>
 
                   <div>
+                    {authMode === 'login' && (
+                      <button type="button" onClick={handleForgotPassword} className="float-right text-indigo-600 font-semibold">Forgot password?</button>
+                    )}
                     <label className="font-semibold text-slate-700 block mb-1">Password *</label>
                     <input
                       required
@@ -2822,6 +2781,7 @@ const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
         {/* EXECUTIVE DASHBOARD */}
         {activeTab === 'dashboard' && (
           <div className="space-y-6">
+            <DashboardGreeting name={activeTenant.tradingName || activeTenant.legalName} rate={liveUsdToNgn} rateDate={fxRateDate} />
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
               <div className="bg-white p-5 rounded-xl border border-slate-200">
                 <div className="text-xs font-medium text-slate-500">Total Booked Income</div>
